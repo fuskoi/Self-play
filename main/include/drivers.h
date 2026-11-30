@@ -20,8 +20,6 @@ esp_err_t tof_enter_autonomous_irq(void);
 esp_err_t tof_enter_active_mode(void);
 bool      tof_irq_pending(void);
 void      tof_irq_clear(void);
-void      tof_set_sim(bool enable);
-bool      tof_sim_enabled(void);
 
 /* 避免与 esp32-camera 内部 cam_init 符号冲突 */
 esp_err_t app_cam_init(void);

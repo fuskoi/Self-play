@@ -44,7 +44,7 @@ main/
 
 ## 说明
 
-- ToF：已移植 ST **VL53L5CX ULD**（`components/vl53l5cx`），`tof_vl53l5cx.c` 支持双传感器 XSHUT 改址；无硬件时自动回退仿真，串口可用 `sim on|off`。
-- GC0308 / Air780E / OLED / BLE 仍为骨架，需接实物后补全。
-- 默认引脚见 `include/board_pins.h`，与 PCB 不一致时只改该文件。
+- ToF：已移植 ST **VL53L5CX ULD**（`components/vl53l5cx`），双传感器 XSHUT 改址；**仅真机**，无仿真回退。
+- 单模块联调见 `tests/`（ToF / OLED / 相机 / 蜂鸣器 / 4G / 按键），说明在 `tests/README.md`。
+- 默认引脚见 `main/include/board_pins.h`（`BOARD_S3_BRINGUP=1` 时用 bringup 表）。
 - Flash 使用自定义 `partitions.csv`（app 3MB），适配 ULD 固件体积。

@@ -69,8 +69,9 @@ esp_err_t board_io_init(void)
     gpio_set_level_opt(PIN_LTE_RST, 1);
     gpio_set_level_opt(PIN_CAM_PWR_EN, 0);
     gpio_set_level_opt(PIN_BUZZER, 0);
-    gpio_set_level_opt(PIN_TOF_A_XSHUT, 1);
-    gpio_set_level_opt(PIN_TOF_B_XSHUT, 1);
+    /* ToF XSHUT 默认关断，由 tof_init 按 A→改址→B 顺序拉起，避免双机同地址 */
+    gpio_set_level_opt(PIN_TOF_A_XSHUT, 0);
+    gpio_set_level_opt(PIN_TOF_B_XSHUT, 0);
     gpio_set_level_opt(PIN_CHAG_EN, 1);
 
     adc_oneshot_unit_init_cfg_t ucfg = { .unit_id = ADC_UNIT_1 };

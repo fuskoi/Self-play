@@ -8,7 +8,8 @@
  */
 
 /* 当前在 ESP32-S3-CAM 上测：打开 bringup，避免占用 UART 的 43/44。
- * 换自研板时改回 0 或注释掉本行。 */
+ * 换自研板时改回 0 或注释掉本行。
+ * 单模块测试请用 tests/ 下独立工程，勿再往主固件塞测试开关。 */
 #define BOARD_S3_BRINGUP 1
 
 #if defined(BOARD_S3_BRINGUP) && (BOARD_S3_BRINGUP)

@@ -3,6 +3,7 @@
 #include "power_mgr.h"
 #include "drivers.h"
 #include "tof_api.h"
+#include "algo.h"
 #include "esp_log.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,8 +49,45 @@ static void print_help(void)
         "  cal                  空场背景标定\n"
         "  standby              进入待机\n"
         "  bat_mv N             模拟电池毫伏，0=取消\n"
-        "  sim on|off           测距仿真\n"
+        "  cam                  强制采一帧灰度并点数（测 GC0308）\n"
         "  save                 保存参数到 NVS\n\n");
+}
+
+static void cmd_cam(void)
+{
+    uint8_t *gray = NULL;
+    int w = 0, h = 0;
+    printf("cam: capturing...\n");
+    esp_err_t err = app_cam_capture_gray(&gray, &w, &h);
+    if (err != ESP_OK || !gray) {
+        printf("cam: capture fail err=%s\n", esp_err_to_name(err));
+        return;
+    }
+
+    uint32_t sum = 0;
+    uint8_t mn = 255, mx = 0;
+    size_t n = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t v = gray[i];
+        sum += v;
+        if (v < mn) {
+            mn = v;
+        }
+        if (v > mx) {
+            mx = v;
+        }
+    }
+    int mean = (int)(sum / (n ? n : 1));
+    int hint = algo_cam_count_people(gray, w, h);
+    app_cam_release(gray);
+
+    printf("cam: %dx%d mean=%d min=%d max=%d person_hint=%d\n",
+           w, h, mean, (int)mn, (int)mx, hint);
+    if (mean == 180 && mn == 40) {
+        printf("cam: looks like STUB frame (sensor not used)\n");
+    } else {
+        printf("cam: looks like REAL sensor frame\n");
+    }
 }
 
 static void cmd_status(void)
@@ -193,10 +231,8 @@ static void handle_line(char *line)
         printf("ok bat_mv=%d\n", atoi(argv[1]));
         return;
     }
-    if (strcmp(argv[0], "sim") == 0 && argc >= 2) {
-        bool on = (strcmp(argv[1], "on") == 0 || strcmp(argv[1], "1") == 0);
-        tof_set_sim(on);
-        printf("ok sim=%s\n", on ? "on" : "off");
+    if (strcmp(argv[0], "cam") == 0) {
+        cmd_cam();
         return;
     }
     if (strcmp(argv[0], "save") == 0) {

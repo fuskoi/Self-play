@@ -3,6 +3,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
+#include <stdbool.h>
 #include <string.h>
 
 static const char *TAG = "i2c_bus";
@@ -136,5 +137,32 @@ void i2c_bus_unlock(void)
 {
     if (s_mtx) {
         xSemaphoreGive(s_mtx);
+    }
+}
+
+bool i2c_bus_probe(uint8_t addr7)
+{
+    if (!s_inited || !s_bus || addr7 == 0 || addr7 >= 127) {
+        return false;
+    }
+    return i2c_master_probe(s_bus, addr7, 50) == ESP_OK;
+}
+
+void i2c_bus_scan(const char *tag)
+{
+    if (!s_inited || !s_bus) {
+        ESP_LOGW(TAG, "scan skipped (bus not ready)");
+        return;
+    }
+    ESP_LOGI(TAG, "scan [%s] ...", tag ? tag : "");
+    int n = 0;
+    for (uint8_t a = 1; a < 127; a++) {
+        if (i2c_master_probe(s_bus, a, 50) == ESP_OK) {
+            ESP_LOGI(TAG, "  found 0x%02X", a);
+            n++;
+        }
+    }
+    if (n == 0) {
+        ESP_LOGW(TAG, "  (none)");
     }
 }

@@ -3,12 +3,17 @@
 #include "algo.h"
 #include "tof_api.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 static const char *TAG = "cam_task";
+
+/* 多人嫌疑冷却，避免每帧都 init/deinit 相机刷屏 */
+#define CAM_CAPTURE_COOLDOWN_MS  3000
 
 void cam_task(void *arg)
 {
     (void)arg;
+    uint32_t last_cap_ms = 0;
     ESP_LOGI(TAG, "start");
     while (1) {
         EventBits_t bits = xEventGroupWaitBits(app_events(), EVT_MULTI_SUSPECT,
@@ -16,6 +21,12 @@ void cam_task(void *arg)
         if (!(bits & EVT_MULTI_SUSPECT)) {
             continue;
         }
+
+        uint32_t now = (uint32_t)(esp_timer_get_time() / 1000ULL);
+        if (last_cap_ms != 0 && (now - last_cap_ms) < CAM_CAPTURE_COOLDOWN_MS) {
+            continue;
+        }
+        last_cap_ms = now;
 
         uint8_t *gray = NULL;
         int w = 0, h = 0;

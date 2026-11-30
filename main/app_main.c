@@ -71,7 +71,7 @@ void app_main(void)
 
     tasks_start_all();
 
-    /* 上电空场背景标定（无传感器时仿真帧也可跑通流程） */
+    /* 上电空场背景标定（无 ToF 时会跳过） */
     tof_start_bg_calibrate();
 
     ESP_LOGI(TAG, "all tasks started");

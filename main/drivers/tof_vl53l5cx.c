@@ -17,6 +17,9 @@ static const char *TAG = "tof";
 #define TOF_ADDR_A_8BIT        ((uint16_t)0x54)
 #define TOF_ADDR_B_8BIT        TOF_ADDR_DEFAULT_8BIT
 
+#define TOF_ADDR7_DEFAULT      ((uint8_t)(TOF_ADDR_DEFAULT_8BIT >> 1)) /* 0x29 */
+#define TOF_ADDR7_A            ((uint8_t)(TOF_ADDR_A_8BIT >> 1))       /* 0x2A */
+
 #define TOF_HZ_ACTIVE          15
 #define TOF_HZ_STANDBY         2
 #define TOF_INVALID_MM         4000
@@ -24,8 +27,6 @@ static const char *TAG = "tof";
 #define TOF_STATUS_OK_B        9
 
 static bool s_irq;
-static bool s_sim;          /* true=仿真；默认先尝试硬件，失败再回退 */
-static bool s_sim_force;    /* 串口命令强制仿真，跳过硬件 */
 static bool s_hw_ok;        /* A 或 B 至少一颗可用 */
 static bool s_hw_a;
 static bool s_hw_b;
@@ -40,24 +41,6 @@ static void fill_const(uint16_t d[APP_TOF_ZONE_N], uint16_t mm)
 {
     for (int i = 0; i < APP_TOF_ZONE_N; i++) {
         d[i] = mm;
-    }
-}
-
-static void sim_fill(uint16_t a[APP_TOF_ZONE_N], uint16_t b[APP_TOF_ZONE_N])
-{
-    fill_const(a, 2200);
-    fill_const(b, 2200);
-    int64_t us = esp_timer_get_time();
-    int phase = (int)((us / 200000) % 20);
-    int y = (phase < 10) ? phase : (19 - phase);
-    int x = 3;
-    int idx = y * 8 + x;
-    if (idx >= 0 && idx < APP_TOF_ZONE_N) {
-        a[idx] = 1200;
-        if (idx + 1 < APP_TOF_ZONE_N) {
-            a[idx + 1] = 1200;
-        }
-        b[idx] = 1250;
     }
 }
 
@@ -131,37 +114,55 @@ static uint8_t configure_sensor(VL53L5CX_Configuration *dev, const char *name)
     return VL53L5CX_STATUS_OK;
 }
 
+/**
+ * 标准双 VL53L5CX（ST 推荐）：
+ *   1) 两路 LPN 拉低
+ *   2) 只拉高 A → 默认 0x52 → 改址 0x54 → init
+ *   3) 再拉高 B → 默认 0x52 → init
+ */
 static esp_err_t hw_init_dual(void)
 {
-    /* 双传感器：先只拉起 A，改址后再拉起 B（默认地址）。
-     * 单颗联调：仅 A 或仅 B 成功也算硬件可用，不再整组退仿真。 */
     s_hw_a = false;
     s_hw_b = false;
 
+    /* 1. 全部关断 */
     xshut_set(PIN_TOF_A_XSHUT, 0);
     xshut_set(PIN_TOF_B_XSHUT, 0);
-    vTaskDelay(pdMS_TO_TICKS(10));
+    vTaskDelay(pdMS_TO_TICKS(100));
+    i2c_bus_scan("1) both LPN low");
+    if (i2c_bus_probe(TOF_ADDR7_DEFAULT) || i2c_bus_probe(TOF_ADDR7_A)) {
+        ESP_LOGW(TAG, "LPN low 后仍有 ToF — LPN 须接到模组脚(不要接 INT)");
+    }
 
+    /* 2. 只开 A，改址 0x54 */
     xshut_set(PIN_TOF_A_XSHUT, 1);
-    vTaskDelay(pdMS_TO_TICKS(20));
+    vTaskDelay(pdMS_TO_TICKS(100));
+    i2c_bus_scan("2) A LPN high");
 
     memset(&s_dev_a, 0, sizeof(s_dev_a));
     vl53l5cx_esp_platform_init(&s_dev_a.platform, TOF_ADDR_DEFAULT_8BIT);
     if (vl53l5cx_set_i2c_address(&s_dev_a, TOF_ADDR_A_8BIT) != VL53L5CX_STATUS_OK) {
-        ESP_LOGW(TAG, "A set address failed (no sensor on XSHUT=A?)");
+        ESP_LOGW(TAG, "ToF-A set_address fail — check LPN GPIO%d", PIN_TOF_A_XSHUT);
+        xshut_set(PIN_TOF_A_XSHUT, 0);
+        vTaskDelay(pdMS_TO_TICKS(20));
     } else if (configure_sensor(&s_dev_a, "ToF-A") == VL53L5CX_STATUS_OK) {
         s_hw_a = true;
+    } else {
+        xshut_set(PIN_TOF_A_XSHUT, 0);
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
 
+    /* 3. 再开 B，默认 0x52 */
     xshut_set(PIN_TOF_B_XSHUT, 1);
-    vTaskDelay(pdMS_TO_TICKS(20));
+    vTaskDelay(pdMS_TO_TICKS(100));
+    i2c_bus_scan("3) B LPN high");
 
     memset(&s_dev_b, 0, sizeof(s_dev_b));
-    vl53l5cx_esp_platform_init(&s_dev_b.platform, TOF_ADDR_B_8BIT);
+    vl53l5cx_esp_platform_init(&s_dev_b.platform, TOF_ADDR_DEFAULT_8BIT);
     if (configure_sensor(&s_dev_b, "ToF-B") == VL53L5CX_STATUS_OK) {
         s_hw_b = true;
     } else {
-        ESP_LOGW(TAG, "ToF-B not present — single-sensor OK for bring-up");
+        ESP_LOGI(TAG, "ToF-B skip — check LPN GPIO%d 或未接第二颗", PIN_TOF_B_XSHUT);
         xshut_set(PIN_TOF_B_XSHUT, 0);
     }
 
@@ -190,7 +191,6 @@ esp_err_t tof_init(void)
     esp_err_t err = i2c_bus_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "i2c init fail %s", esp_err_to_name(err));
-        s_sim = true;
         s_hw_ok = false;
         return err;
     }
@@ -200,30 +200,28 @@ esp_err_t tof_init(void)
         .pin_bit_mask = (1ULL << PIN_TOF_A_XSHUT) | (1ULL << PIN_TOF_B_XSHUT),
     };
     gpio_config(&io);
-    gpio_config_t in = {
-        .mode = GPIO_MODE_INPUT,
-        .pin_bit_mask = (1ULL << PIN_TOF_INT),
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-    };
-    gpio_config(&in);
+    /* 先输出低，避免上电瞬间双机同址 */
+    xshut_set(PIN_TOF_A_XSHUT, 0);
+    xshut_set(PIN_TOF_B_XSHUT, 0);
 
-    if (s_sim_force) {
-        ESP_LOGW(TAG, "tof init (SIM forced)");
-        s_sim = true;
-        s_hw_ok = false;
-        return ESP_OK;
+    if (PIN_TOF_INT >= 0) {
+        gpio_config_t in = {
+            .mode = GPIO_MODE_INPUT,
+            .pin_bit_mask = (1ULL << PIN_TOF_INT),
+            .pull_up_en = GPIO_PULLUP_ENABLE,
+        };
+        gpio_config(&in);
     }
 
     err = hw_init_dual();
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "HW init failed, fallback SIM");
-        s_sim = true;
+        ESP_LOGE(TAG, "HW init failed — LPN→GPIO%d/%d  SDA%d SCL%d",
+                 PIN_TOF_A_XSHUT, PIN_TOF_B_XSHUT, PIN_I2C_SDA, PIN_I2C_SCL);
         s_hw_ok = false;
-        return ESP_OK; /* 允许无传感器继续跑算法 */
+        return ESP_OK; /* 其它模块继续 */
     }
 
     s_hw_ok = true;
-    s_sim = false;
     ESP_LOGI(TAG, "tof init (HW VL53L5CX A=%d B=%d)", (int)s_hw_a, (int)s_hw_b);
     return ESP_OK;
 }
@@ -234,11 +232,13 @@ esp_err_t tof_read_both(uint16_t a[APP_TOF_ZONE_N], uint16_t b[APP_TOF_ZONE_N])
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (s_sim || !s_hw_ok) {
-        sim_fill(a, b);
-        return ESP_OK;
+    if (!s_hw_ok) {
+        fill_const(a, TOF_INVALID_MM);
+        fill_const(b, TOF_INVALID_MM);
+        return ESP_ERR_INVALID_STATE;
     }
 
+    bool got = false;
     uint8_t ready = 0;
     uint8_t st;
 
@@ -247,6 +247,7 @@ esp_err_t tof_read_both(uint16_t a[APP_TOF_ZONE_N], uint16_t b[APP_TOF_ZONE_N])
         if (st == VL53L5CX_STATUS_OK && ready) {
             if (vl53l5cx_get_ranging_data(&s_dev_a, &s_res_a) == VL53L5CX_STATUS_OK) {
                 results_to_zones(&s_res_a, a);
+                got = true;
             } else {
                 fill_const(a, TOF_INVALID_MM);
             }
@@ -263,6 +264,7 @@ esp_err_t tof_read_both(uint16_t a[APP_TOF_ZONE_N], uint16_t b[APP_TOF_ZONE_N])
         if (st == VL53L5CX_STATUS_OK && ready) {
             if (vl53l5cx_get_ranging_data(&s_dev_b, &s_res_b) == VL53L5CX_STATUS_OK) {
                 results_to_zones(&s_res_b, b);
+                got = true;
             } else {
                 fill_const(b, TOF_INVALID_MM);
             }
@@ -273,14 +275,14 @@ esp_err_t tof_read_both(uint16_t a[APP_TOF_ZONE_N], uint16_t b[APP_TOF_ZONE_N])
         fill_const(b, TOF_INVALID_MM);
     }
 
-    return ESP_OK;
+    return got ? ESP_OK : ESP_ERR_NOT_FINISHED;
 }
 
 esp_err_t tof_enter_autonomous_irq(void)
 {
     ESP_LOGI(TAG, "autonomous irq mode");
-    if (s_sim || !s_hw_ok) {
-        return ESP_OK;
+    if (!s_hw_ok) {
+        return ESP_ERR_INVALID_STATE;
     }
 
     if (s_ranging) {
@@ -293,7 +295,6 @@ esp_err_t tof_enter_autonomous_irq(void)
         s_ranging = false;
     }
 
-    /* 低帧率 + 距离阈值中断：任一区出现较近目标则拉低中断脚 */
     VL53L5CX_DetectionThresholds thresholds[VL53L5CX_NB_THRESHOLDS];
     memset(thresholds, 0, sizeof(thresholds));
     for (int i = 0; i < (VL53L5CX_NB_THRESHOLDS - 1); i++) {
@@ -301,7 +302,7 @@ esp_err_t tof_enter_autonomous_irq(void)
         thresholds[i].measurement = VL53L5CX_DISTANCE_MM;
         thresholds[i].type = VL53L5CX_LESS_THAN_EQUAL_MIN_CHECKER;
         thresholds[i].mathematic_operation = VL53L5CX_OPERATION_OR;
-        thresholds[i].param_low_thresh = 1800; /* mm：有人近于约 1.8m */
+        thresholds[i].param_low_thresh = 1800;
         thresholds[i].param_high_thresh = 0;
     }
     thresholds[VL53L5CX_NB_THRESHOLDS - 1].zone_num = VL53L5CX_LAST_THRESHOLD;
@@ -325,8 +326,8 @@ esp_err_t tof_enter_autonomous_irq(void)
 esp_err_t tof_enter_active_mode(void)
 {
     ESP_LOGI(TAG, "active ranging mode");
-    if (s_sim || !s_hw_ok) {
-        return ESP_OK;
+    if (!s_hw_ok) {
+        return ESP_ERR_INVALID_STATE;
     }
 
     if (s_ranging) {
@@ -359,7 +360,7 @@ esp_err_t tof_enter_active_mode(void)
 
 bool tof_irq_pending(void)
 {
-    if (gpio_get_level(PIN_TOF_INT) == 0) {
+    if (PIN_TOF_INT >= 0 && gpio_get_level(PIN_TOF_INT) == 0) {
         s_irq = true;
     }
     return s_irq;
@@ -368,16 +369,4 @@ bool tof_irq_pending(void)
 void tof_irq_clear(void)
 {
     s_irq = false;
-}
-
-void tof_set_sim(bool enable)
-{
-    s_sim_force = enable;
-    s_sim = enable || !s_hw_ok;
-    ESP_LOGI(TAG, "sim %s (hw_ok=%d)", enable ? "on" : "off", (int)s_hw_ok);
-}
-
-bool tof_sim_enabled(void)
-{
-    return s_sim;
 }

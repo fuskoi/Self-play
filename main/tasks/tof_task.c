@@ -77,8 +77,9 @@ void tof_task(void *arg)
             continue;
         }
 
-        if (tof_read_both(a, b) != ESP_OK) {
-            vTaskDelay(pdMS_TO_TICKS(50));
+        esp_err_t rd = tof_read_both(a, b);
+        if (rd != ESP_OK) {
+            vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
 
@@ -86,8 +87,17 @@ void tof_task(void *arg)
         algo_fuse_dual_depth(a, b, fused, &pa, &pb);
 
         if (s_calibrating) {
-            algo_bg_accumulate(fused);
-            s_cal_frames++;
+            /* 至少约 1/4 区有效才算一帧（单 ToF 也够） */
+            int good = 0;
+            for (int i = 0; i < APP_TOF_ZONE_N; i++) {
+                if (fused[i] > 100 && fused[i] < TOF_INVALID_MM) {
+                    good++;
+                }
+            }
+            if (good >= 16) {
+                algo_bg_accumulate(fused);
+                s_cal_frames++;
+            }
             if (s_cal_frames >= 20) {
                 bool ok = algo_bg_finalize();
                 s_calibrating = false;
@@ -95,6 +105,13 @@ void tof_task(void *arg)
                 st->bg_calibrated = ok;
                 app_state_unlock();
                 ESP_LOGI(TAG, "bg calibrate %s (%d frames)", ok ? "ok" : "fail", s_cal_frames);
+            } else if (s_cal_frames == 0 && (esp_timer_get_time() / 1000ULL) > 8000) {
+                /* 启动后很久仍无有效深度：打一次提示 */
+                static bool once;
+                if (!once) {
+                    once = true;
+                    ESP_LOGW(TAG, "bg calibrate waiting for valid ToF depth...");
+                }
             }
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
