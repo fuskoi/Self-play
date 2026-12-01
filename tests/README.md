@@ -3,6 +3,10 @@
 每个子目录都是**独立 ESP-IDF 工程**，与根目录客流固件互不影响。  
 引脚统一见 `common/board_pins_bringup.h`（S3-CAM 联调）。
 
+**懒人方式（根目录编烧）：** `main/include/board_pins.h` 里  
+`APP_RUN_TOF_PROBE=1` → 只跑双 ToF；`=0` → 整机。  
+整机 `app_main` 备份在 `tests/ridership_full/`。
+
 | 目录 | 测什么 | 通过标准 |
 |------|--------|----------|
 | `tof_probe/` | 双 VL53L5CX | 日志 `RESULT A=1 B=1`，距离随手变化 |

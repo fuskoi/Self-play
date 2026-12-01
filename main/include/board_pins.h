@@ -8,9 +8,14 @@
  */
 
 /* 当前在 ESP32-S3-CAM 上测：打开 bringup，避免占用 UART 的 43/44。
- * 换自研板时改回 0 或注释掉本行。
- * 单模块测试请用 tests/ 下独立工程，勿再往主固件塞测试开关。 */
+ * 换自研板时改回 0 或注释掉本行。 */
 #define BOARD_S3_BRINGUP 1
+
+/* 1=根目录编烧只跑双 ToF 单测；0=整机客流固件
+ * 整机入口备份见 tests/ridership_full/ */
+#ifndef APP_RUN_TOF_PROBE
+#define APP_RUN_TOF_PROBE 0
+#endif
 
 #if defined(BOARD_S3_BRINGUP) && (BOARD_S3_BRINGUP)
 #include "board_pins_s3_bringup.h"

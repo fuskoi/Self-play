@@ -1,25 +1,136 @@
 #include "i2c_bus.h"
 #include "board_pins.h"
+#include "driver/gpio.h"
+#include "hal/gpio_ll.h"
+#include "soc/gpio_struct.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include <stdbool.h>
-#include <string.h>
+
+/*
+ * 软件 I2C：引脚一次配成开漏，bit-bang 只用 W1TS/W1TC（不调 gpio_set_direction）。
+ * 每位改 direction 会进临界区，扫总线/下固件时会饿死中断 → Interrupt WDT。
+ */
 
 static const char *TAG = "i2c_bus";
 static SemaphoreHandle_t s_mtx;
 static bool s_inited;
-static i2c_master_bus_handle_t s_bus;
 
-#define I2C_DEV_CACHE_N 6
+#define SDA_NUM PIN_I2C_SDA
+#define SCL_NUM PIN_I2C_SCL
+#define HALF_US 4
+#define STRETCH_US 300
 
-typedef struct {
-    bool used;
-    uint8_t addr7;
-    i2c_master_dev_handle_t dev;
-} i2c_dev_slot_t;
+static void soft_yield_occasionally(void)
+{
+    static uint16_t s_n;
+    if ((++s_n & 0x07) == 0) {
+        vTaskDelay(1);
+    } else {
+        taskYIELD();
+    }
+}
 
-static i2c_dev_slot_t s_devs[I2C_DEV_CACHE_N];
+/* 开漏：写 0=拉低，写 1=释放（靠上拉）——不改 direction */
+static inline void sda_rel(void)
+{
+    gpio_ll_set_level(&GPIO, SDA_NUM, 1);
+}
+
+static inline void sda_drv0(void)
+{
+    gpio_ll_set_level(&GPIO, SDA_NUM, 0);
+}
+
+static inline int sda_read(void)
+{
+    return gpio_ll_get_level(&GPIO, SDA_NUM);
+}
+
+static inline void scl_drv0(void)
+{
+    gpio_ll_set_level(&GPIO, SCL_NUM, 0);
+}
+
+static inline void scl_rel(void)
+{
+    gpio_ll_set_level(&GPIO, SCL_NUM, 1);
+    int n = STRETCH_US;
+    while (!gpio_ll_get_level(&GPIO, SCL_NUM) && n-- > 0) {
+        esp_rom_delay_us(1);
+    }
+}
+
+static void soft_start(void)
+{
+    sda_rel();
+    scl_rel();
+    esp_rom_delay_us(HALF_US);
+    sda_drv0();
+    esp_rom_delay_us(HALF_US);
+    scl_drv0();
+}
+
+static void soft_stop(void)
+{
+    sda_drv0();
+    esp_rom_delay_us(HALF_US);
+    scl_rel();
+    esp_rom_delay_us(HALF_US);
+    sda_rel();
+    esp_rom_delay_us(HALF_US);
+}
+
+static int soft_write_byte(uint8_t b)
+{
+    for (int i = 7; i >= 0; i--) {
+        if ((b >> i) & 1) {
+            sda_rel();
+        } else {
+            sda_drv0();
+        }
+        esp_rom_delay_us(HALF_US);
+        scl_rel();
+        esp_rom_delay_us(HALF_US);
+        scl_drv0();
+    }
+    sda_rel();
+    esp_rom_delay_us(HALF_US);
+    scl_rel();
+    esp_rom_delay_us(HALF_US);
+    int ack = !sda_read();
+    scl_drv0();
+    return ack;
+}
+
+static uint8_t soft_read_byte(int nack)
+{
+    uint8_t b = 0;
+    sda_rel();
+    for (int i = 7; i >= 0; i--) {
+        esp_rom_delay_us(HALF_US);
+        scl_rel();
+        esp_rom_delay_us(HALF_US);
+        if (sda_read()) {
+            b |= (uint8_t)(1u << i);
+        }
+        scl_drv0();
+    }
+    if (nack) {
+        sda_rel();
+    } else {
+        sda_drv0();
+    }
+    esp_rom_delay_us(HALF_US);
+    scl_rel();
+    esp_rom_delay_us(HALF_US);
+    scl_drv0();
+    sda_rel();
+    return b;
+}
 
 esp_err_t i2c_bus_ensure_init(void)
 {
@@ -33,97 +144,92 @@ esp_err_t i2c_bus_ensure_init(void)
         return ESP_OK;
     }
 
-    i2c_master_bus_config_t bus_cfg = {
-        .i2c_port = I2C_PORT_NUM,
-        .sda_io_num = PIN_I2C_SDA,
-        .scl_io_num = PIN_I2C_SCL,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-        .flags.enable_internal_pullup = true,
+    gpio_config_t io = {
+        .mode = GPIO_MODE_INPUT_OUTPUT_OD,
+        .pin_bit_mask = (1ULL << PIN_I2C_SDA) | (1ULL << PIN_I2C_SCL),
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
     };
-    esp_err_t err = i2c_new_master_bus(&bus_cfg, &s_bus);
+    esp_err_t err = gpio_config(&io);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "i2c_new_master_bus: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "gpio_config: %s", esp_err_to_name(err));
         return err;
     }
+    sda_rel();
+    scl_rel();
 
-    memset(s_devs, 0, sizeof(s_devs));
     s_inited = true;
-    ESP_LOGI(TAG, "I2C%d SDA=%d SCL=%d @%d (master ng)", (int)I2C_PORT_NUM,
-             PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQ_HZ);
+    ESP_LOGI(TAG, "I2C soft-OD SDA=%d SCL=%d (ll, no dir-toggle)",
+             PIN_I2C_SDA, PIN_I2C_SCL);
     return ESP_OK;
 }
 
-i2c_master_bus_handle_t i2c_bus_handle(void)
+void *i2c_bus_handle(void)
 {
-    return s_bus;
-}
-
-static esp_err_t get_dev(uint8_t addr7, i2c_master_dev_handle_t *out)
-{
-    for (int i = 0; i < I2C_DEV_CACHE_N; i++) {
-        if (s_devs[i].used && s_devs[i].addr7 == addr7) {
-            *out = s_devs[i].dev;
-            return ESP_OK;
-        }
-    }
-
-    i2c_device_config_t dev_cfg = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address = addr7,
-        .scl_speed_hz = I2C_FREQ_HZ,
-    };
-    i2c_master_dev_handle_t dev = NULL;
-    esp_err_t err = i2c_master_bus_add_device(s_bus, &dev_cfg, &dev);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    for (int i = 0; i < I2C_DEV_CACHE_N; i++) {
-        if (!s_devs[i].used) {
-            s_devs[i].used = true;
-            s_devs[i].addr7 = addr7;
-            s_devs[i].dev = dev;
-            *out = dev;
-            return ESP_OK;
-        }
-    }
-
-    /* 缓存满：仍返回可用句柄，但不缓存（少见） */
-    *out = dev;
-    ESP_LOGW(TAG, "dev cache full, addr=0x%02x uncached", addr7);
-    return ESP_OK;
+    return NULL;
 }
 
 esp_err_t i2c_bus_write(uint8_t addr7, const uint8_t *data, size_t len, int timeout_ms)
 {
+    (void)timeout_ms;
     if (!s_inited) {
         return ESP_ERR_INVALID_STATE;
     }
     i2c_bus_lock();
-    i2c_master_dev_handle_t dev;
-    esp_err_t err = get_dev(addr7, &dev);
-    if (err == ESP_OK) {
-        err = i2c_master_transmit(dev, data, len, timeout_ms);
+    soft_start();
+    if (!soft_write_byte((uint8_t)((addr7 << 1) | 0))) {
+        soft_stop();
+        i2c_bus_unlock();
+        return ESP_FAIL;
     }
+    for (size_t i = 0; i < len; i++) {
+        if (!soft_write_byte(data[i])) {
+            soft_stop();
+            i2c_bus_unlock();
+            return ESP_FAIL;
+        }
+    }
+    soft_stop();
     i2c_bus_unlock();
-    return err;
+    soft_yield_occasionally();
+    return ESP_OK;
 }
 
 esp_err_t i2c_bus_write_read(uint8_t addr7, const uint8_t *wdata, size_t wlen,
                              uint8_t *rdata, size_t rlen, int timeout_ms)
 {
-    if (!s_inited) {
+    (void)timeout_ms;
+    if (!s_inited || !rdata || rlen == 0) {
         return ESP_ERR_INVALID_STATE;
     }
     i2c_bus_lock();
-    i2c_master_dev_handle_t dev;
-    esp_err_t err = get_dev(addr7, &dev);
-    if (err == ESP_OK) {
-        err = i2c_master_transmit_receive(dev, wdata, wlen, rdata, rlen, timeout_ms);
+    soft_start();
+    if (!soft_write_byte((uint8_t)((addr7 << 1) | 0))) {
+        soft_stop();
+        i2c_bus_unlock();
+        return ESP_FAIL;
     }
+    for (size_t i = 0; i < wlen; i++) {
+        if (!soft_write_byte(wdata[i])) {
+            soft_stop();
+            i2c_bus_unlock();
+            return ESP_FAIL;
+        }
+    }
+    soft_start();
+    if (!soft_write_byte((uint8_t)((addr7 << 1) | 1))) {
+        soft_stop();
+        i2c_bus_unlock();
+        return ESP_FAIL;
+    }
+    for (size_t i = 0; i < rlen; i++) {
+        rdata[i] = soft_read_byte(i + 1 == rlen);
+    }
+    soft_stop();
     i2c_bus_unlock();
-    return err;
+    soft_yield_occasionally();
+    return ESP_OK;
 }
 
 void i2c_bus_lock(void)
@@ -142,24 +248,32 @@ void i2c_bus_unlock(void)
 
 bool i2c_bus_probe(uint8_t addr7)
 {
-    if (!s_inited || !s_bus || addr7 == 0 || addr7 >= 127) {
+    if (!s_inited || addr7 == 0 || addr7 >= 127) {
         return false;
     }
-    return i2c_master_probe(s_bus, addr7, 50) == ESP_OK;
+    i2c_bus_lock();
+    soft_start();
+    int ack = soft_write_byte((uint8_t)((addr7 << 1) | 0));
+    soft_stop();
+    i2c_bus_unlock();
+    return ack != 0;
 }
 
 void i2c_bus_scan(const char *tag)
 {
-    if (!s_inited || !s_bus) {
+    if (!s_inited) {
         ESP_LOGW(TAG, "scan skipped (bus not ready)");
         return;
     }
     ESP_LOGI(TAG, "scan [%s] ...", tag ? tag : "");
     int n = 0;
     for (uint8_t a = 1; a < 127; a++) {
-        if (i2c_master_probe(s_bus, a, 50) == ESP_OK) {
+        if (i2c_bus_probe(a)) {
             ESP_LOGI(TAG, "  found 0x%02X", a);
             n++;
+        }
+        if ((a & 0x0F) == 0) {
+            vTaskDelay(1);
         }
     }
     if (n == 0) {

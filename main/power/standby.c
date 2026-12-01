@@ -38,15 +38,25 @@ void standby_service(void)
     oled_power(false);
     board_lte_power(false);
     board_cam_power(false);
+
+#if defined(BOARD_S3_BRINGUP) && BOARD_S3_BRINGUP
+    /*
+     * 飞线联调：软 I2C + INT 常未接，light sleep 后挥手无法唤醒。
+     * 只做“软待机”，由 tof_task 轮询近距后清 SYS_MODE 拉回 ACTIVE。
+     */
+    tof_enter_active_mode();
+    ESP_LOGI(TAG, "soft standby (poll wake, no light sleep)");
+    return;
+#else
     tof_enter_autonomous_irq();
-
-    /* 按键为 ADC 分压，无法 GPIO 唤醒；靠 ToF INT / 复位 */
-    gpio_wakeup_enable(PIN_TOF_INT, GPIO_INTR_LOW_LEVEL);
-    esp_sleep_enable_gpio_wakeup();
-
-    esp_light_sleep_start();
-
-    s_woke_tof = tof_irq_pending() || (gpio_get_level(PIN_TOF_INT) == 0);
+    if (PIN_TOF_INT >= 0) {
+        gpio_wakeup_enable((gpio_num_t)PIN_TOF_INT, GPIO_INTR_LOW_LEVEL);
+        esp_sleep_enable_gpio_wakeup();
+        esp_light_sleep_start();
+        s_woke_tof = tof_irq_pending() || (gpio_get_level((gpio_num_t)PIN_TOF_INT) == 0);
+    } else {
+        s_woke_tof = false;
+    }
     tof_irq_clear();
     tof_enter_active_mode();
     oled_power(true);
@@ -55,7 +65,7 @@ void standby_service(void)
     st->sys_mode = SYS_MODE_ACTIVE;
     app_state_unlock();
 
-    /* 唤醒后刷新 UI/遥测，并通知 Wi‑Fi 任务恢复 */
     xEventGroupSetBits(app_events(), EVT_EXIT_STANDBY | EVT_UI_REFRESH | EVT_TELEMETRY_PUSH);
     ESP_LOGI(TAG, "exit standby, tof_wake=%d", (int)s_woke_tof);
+#endif
 }

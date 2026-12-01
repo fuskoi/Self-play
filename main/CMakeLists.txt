@@ -10,6 +10,7 @@ endif()
 idf_component_register(
     SRCS
         "app_main.c"
+        "app_tof_probe.c"
         "app_state.c"
         "algo/cluster.c"
         "algo/tracker.c"

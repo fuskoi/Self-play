@@ -4,7 +4,7 @@
 #include <stdbool.h>
 
 #define APP_DEVICE_ID_PREFIX      "pcounter"
-#define APP_T_IDLE_MS             15000
+#define APP_T_IDLE_MS             60000  /* 联调：1 分钟无人再软待机 */
 #define APP_TOF_HZ_ACTIVE         20
 #define APP_OCC_THRESHOLD_DEFAULT 50
 

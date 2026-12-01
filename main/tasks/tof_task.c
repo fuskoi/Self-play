@@ -64,6 +64,8 @@ void tof_task(void *arg)
     memset(s_tracks, 0, sizeof(s_tracks));
 
     ESP_LOGI(TAG, "start");
+    /* 双机 bringup 已在 app_main 射频启动前完成；此处仅兜底 */
+    (void)tof_ensure_hw();
     while (1) {
         app_state_t *st = app_state_get();
         app_state_lock();
@@ -72,19 +74,45 @@ void tof_task(void *arg)
         float gate_y = st->gate_y;
         app_state_unlock();
 
-        if (mode == SYS_MODE_STANDBY) {
-            vTaskDelay(pdMS_TO_TICKS(200));
-            continue;
-        }
-
         esp_err_t rd = tof_read_both(a, b);
         if (rd != ESP_OK) {
-            vTaskDelay(pdMS_TO_TICKS(20));
+            vTaskDelay(pdMS_TO_TICKS(mode == SYS_MODE_STANDBY ? 200 : 20));
             continue;
         }
 
         float pa = 0, pb = 0;
         algo_fuse_dual_depth(a, b, fused, &pa, &pb);
+
+        /* 软待机：近距变化则退出待机（飞线板无可靠 INT） */
+        if (mode == SYS_MODE_STANDBY) {
+            int near = 0;
+            for (int i = 0; i < APP_TOF_ZONE_N; i++) {
+                if (fused[i] >= 30 && fused[i] < 1500) {
+                    near++;
+                }
+            }
+            if (near >= 4) {
+                app_state_lock();
+                st->sys_mode = SYS_MODE_ACTIVE;
+                app_state_unlock();
+                oled_power(true);
+                xEventGroupSetBits(app_events(), EVT_EXIT_STANDBY | EVT_UI_REFRESH);
+                ESP_LOGI(TAG, "soft-standby wake (near_zones=%d)", near);
+            }
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        }
+
+        {
+            static uint32_t s_hb;
+            uint32_t now_hb = (uint32_t)(esp_timer_get_time() / 1000ULL);
+            if (now_hb - s_hb > 2000) {
+                s_hb = now_hb;
+                ESP_LOGI(TAG, "depth A[32]=%u B[32]=%u fused[32]=%u humans=%d",
+                         (unsigned)a[32], (unsigned)b[32], (unsigned)fused[32],
+                         algo_count_human_zones(fused, install_h));
+            }
+        }
 
         if (s_calibrating) {
             /* 至少约 1/4 区有效才算一帧（单 ToF 也够） */

@@ -19,9 +19,13 @@ static QueueHandle_t s_count_q;
 EventGroupHandle_t app_events(void) { return s_events; }
 QueueHandle_t count_queue(void) { return s_count_q; }
 
+#if APP_RUN_TOF_PROBE
+void app_run_tof_probe(void);
+#endif
+
 void tasks_start_all(void)
 {
-    xTaskCreate(tof_task, "tof", 5120, NULL, 5, NULL);
+    xTaskCreate(tof_task, "tof", 12288, NULL, 5, NULL);
     xTaskCreate(cam_task, "cam", 4096, NULL, 4, NULL);
     xTaskCreate(count_task, "count", 3072, NULL, 5, NULL);
     xTaskCreate(ui_task, "ui", 3072, NULL, 3, NULL);
@@ -35,6 +39,12 @@ void tasks_start_all(void)
 
 void app_main(void)
 {
+#if APP_RUN_TOF_PROBE
+    ESP_LOGI(TAG, "mode: TOF_PROBE only (set APP_RUN_TOF_PROBE 0 for full app)");
+    app_run_tof_probe();
+    return;
+#endif
+
     ESP_LOGI(TAG, "ridership boot");
 #if defined(BOARD_S3_BRINGUP) && BOARD_S3_BRINGUP
     ESP_LOGI(TAG, "board profile: S3_BRINGUP (devkit Dupont)");
@@ -63,6 +73,14 @@ void app_main(void)
     ESP_ERROR_CHECK(battery_init());
     ESP_LOGI(TAG, "battery ok");
     ESP_ERROR_CHECK(tof_init());
+    /*
+     * 双 ToF 软 I2C 下固件必须在 BLE/WiFi/LTE/CAM 之前完成。
+     * 单测能 A=1 B=1；整机若先开射频再开 B，常见 B 不出 0x29 → B=0。
+     */
+    ESP_LOGI(TAG, "tof bringup before RF (like tof_probe)...");
+    if (tof_ensure_hw() != ESP_OK) {
+        ESP_LOGW(TAG, "tof bringup incomplete — continue with whatever sensors came up");
+    }
     ESP_LOGI(TAG, "tof ok");
     ESP_ERROR_CHECK(app_cam_init());
     ESP_LOGI(TAG, "cam ok");

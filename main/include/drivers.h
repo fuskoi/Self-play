@@ -15,6 +15,8 @@ void      board_lte_power(bool on);
 void      board_cam_power(bool on);
 
 esp_err_t tof_init(void);
+/** 在 tof_task 内调用：双机 soft-I2C 下固件（与 tof_probe 同序） */
+esp_err_t tof_ensure_hw(void);
 esp_err_t tof_read_both(uint16_t a[APP_TOF_ZONE_N], uint16_t b[APP_TOF_ZONE_N]);
 esp_err_t tof_enter_autonomous_irq(void);
 esp_err_t tof_enter_active_mode(void);

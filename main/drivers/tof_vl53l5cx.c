@@ -56,7 +56,9 @@ static esp_err_t i2c_bus_init(void)
 
 static bool status_valid(uint8_t st)
 {
-    return (st == TOF_STATUS_OK_A) || (st == TOF_STATUS_OK_B);
+    /* 5/9 为手册推荐；近距桌面联调常见 6/7/8，一并放行 */
+    return (st == 5) || (st == 6) || (st == 7) || (st == 8) || (st == 9) ||
+           (st == TOF_STATUS_OK_A) || (st == TOF_STATUS_OK_B);
 }
 
 static void results_to_zones(const VL53L5CX_ResultsData *res, uint16_t out[APP_TOF_ZONE_N])
@@ -76,7 +78,9 @@ static void results_to_zones(const VL53L5CX_ResultsData *res, uint16_t out[APP_T
 #ifndef VL53L5CX_DISABLE_DISTANCE_MM
         dist = res->distance_mm[i];
 #endif
-        if (n > 0 && status_valid(st) && dist > 0) {
+        /* 20mm～3.5m：桌面挥手也能进算法；状态异常但距离合理时也保留 */
+        if (n > 0 && dist >= 20 && dist < TOF_INVALID_MM &&
+            (status_valid(st) || (dist >= 50 && dist < 3000))) {
             out[i] = (uint16_t)dist;
         } else {
             out[i] = TOF_INVALID_MM;
@@ -114,55 +118,100 @@ static uint8_t configure_sensor(VL53L5CX_Configuration *dev, const char *name)
     return VL53L5CX_STATUS_OK;
 }
 
-/**
- * 标准双 VL53L5CX（ST 推荐）：
- *   1) 两路 LPN 拉低
- *   2) 只拉高 A → 默认 0x52 → 改址 0x54 → init
- *   3) 再拉高 B → 默认 0x52 → init
- */
+/** A：允许 0x29 或已在 0x2A。B：只能是 0x29，绝不能误用 A 的 0x2A。 */
+static uint16_t pick_addr8_for_a(const char *tag)
+{
+    bool at29 = i2c_bus_probe(TOF_ADDR7_DEFAULT);
+    bool at2a = i2c_bus_probe(TOF_ADDR7_A);
+    ESP_LOGI(TAG, "%s probe 7bit: 0x29=%d 0x2A=%d", tag, (int)at29, (int)at2a);
+    if (at29) {
+        return TOF_ADDR_DEFAULT_8BIT;
+    }
+    if (at2a) {
+        return TOF_ADDR_A_8BIT;
+    }
+    return 0; /* 无设备 */
+}
+
+static bool bringup_a(void)
+{
+    xshut_set((gpio_num_t)PIN_TOF_A_XSHUT, 0);
+    vTaskDelay(pdMS_TO_TICKS(100));
+    xshut_set((gpio_num_t)PIN_TOF_A_XSHUT, 1);
+    vTaskDelay(pdMS_TO_TICKS(100));
+
+    memset(&s_dev_a, 0, sizeof(s_dev_a));
+    uint16_t cur = pick_addr8_for_a("ToF-A");
+    if (cur == 0) {
+        ESP_LOGE(TAG, "ToF-A no ACK on 0x29/0x2A");
+        return false;
+    }
+    vl53l5cx_esp_platform_init(&s_dev_a.platform, cur);
+    if (cur != TOF_ADDR_A_8BIT) {
+        if (vl53l5cx_set_i2c_address(&s_dev_a, TOF_ADDR_A_8BIT) != VL53L5CX_STATUS_OK) {
+            ESP_LOGW(TAG, "ToF-A set_i2c_address →0x54 fail");
+            return false;
+        }
+    } else {
+        ESP_LOGI(TAG, "ToF-A already @0x54, skip readdr");
+        s_dev_a.platform.address = TOF_ADDR_A_8BIT;
+    }
+    return configure_sensor(&s_dev_a, "ToF-A") == VL53L5CX_STATUS_OK;
+}
+
+/** B 必须出现在默认 0x29；若只有 0x2A 说明 B 没起来，不能去 init A */
+static bool bringup_b(void)
+{
+    for (int try_n = 0; try_n < 6; try_n++) {
+        xshut_set((gpio_num_t)PIN_TOF_B_XSHUT, 0);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        xshut_set((gpio_num_t)PIN_TOF_B_XSHUT, 1);
+        vTaskDelay(pdMS_TO_TICKS(200 + try_n * 50));
+
+        bool at29 = i2c_bus_probe(TOF_ADDR7_DEFAULT);
+        bool at2a = i2c_bus_probe(TOF_ADDR7_A);
+        ESP_LOGI(TAG, "ToF-B try%d probe 0x29=%d 0x2A=%d (need 0x29=1)",
+                 try_n + 1, (int)at29, (int)at2a);
+        if (!at29) {
+            continue;
+        }
+
+        memset(&s_dev_b, 0, sizeof(s_dev_b));
+        vl53l5cx_esp_platform_init(&s_dev_b.platform, TOF_ADDR_DEFAULT_8BIT);
+        if (configure_sensor(&s_dev_b, "ToF-B") == VL53L5CX_STATUS_OK) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static esp_err_t hw_init_dual(void)
 {
     s_hw_a = false;
     s_hw_b = false;
 
-    /* 1. 全部关断 */
     xshut_set(PIN_TOF_A_XSHUT, 0);
     xshut_set(PIN_TOF_B_XSHUT, 0);
-    vTaskDelay(pdMS_TO_TICKS(100));
-    i2c_bus_scan("1) both LPN low");
-    if (i2c_bus_probe(TOF_ADDR7_DEFAULT) || i2c_bus_probe(TOF_ADDR7_A)) {
-        ESP_LOGW(TAG, "LPN low 后仍有 ToF — LPN 须接到模组脚(不要接 INT)");
-    }
+    vTaskDelay(pdMS_TO_TICKS(200));
+    ESP_LOGI(TAG, "both LPN low; OLED probe=%d", (int)i2c_bus_probe(0x3C));
 
-    /* 2. 只开 A，改址 0x54 */
-    xshut_set(PIN_TOF_A_XSHUT, 1);
-    vTaskDelay(pdMS_TO_TICKS(100));
-    i2c_bus_scan("2) A LPN high");
-
-    memset(&s_dev_a, 0, sizeof(s_dev_a));
-    vl53l5cx_esp_platform_init(&s_dev_a.platform, TOF_ADDR_DEFAULT_8BIT);
-    if (vl53l5cx_set_i2c_address(&s_dev_a, TOF_ADDR_A_8BIT) != VL53L5CX_STATUS_OK) {
-        ESP_LOGW(TAG, "ToF-A set_address fail — check LPN GPIO%d", PIN_TOF_A_XSHUT);
-        xshut_set(PIN_TOF_A_XSHUT, 0);
-        vTaskDelay(pdMS_TO_TICKS(20));
-    } else if (configure_sensor(&s_dev_a, "ToF-A") == VL53L5CX_STATUS_OK) {
+    ESP_LOGI(TAG, "--- bring up ToF-A ---");
+    if (bringup_a()) {
         s_hw_a = true;
     } else {
+        ESP_LOGW(TAG, "A fail — drop A, still try B");
         xshut_set(PIN_TOF_A_XSHUT, 0);
-        vTaskDelay(pdMS_TO_TICKS(20));
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
 
-    /* 3. 再开 B，默认 0x52 */
-    xshut_set(PIN_TOF_B_XSHUT, 1);
-    vTaskDelay(pdMS_TO_TICKS(100));
-    i2c_bus_scan("3) B LPN high");
+    vTaskDelay(pdMS_TO_TICKS(300));
 
-    memset(&s_dev_b, 0, sizeof(s_dev_b));
-    vl53l5cx_esp_platform_init(&s_dev_b.platform, TOF_ADDR_DEFAULT_8BIT);
-    if (configure_sensor(&s_dev_b, "ToF-B") == VL53L5CX_STATUS_OK) {
+    ESP_LOGI(TAG, "--- bring up ToF-B (must ACK 0x29, not 0x2A) ---");
+    if (bringup_b()) {
         s_hw_b = true;
     } else {
-        ESP_LOGI(TAG, "ToF-B skip — check LPN GPIO%d 或未接第二颗", PIN_TOF_B_XSHUT);
+        ESP_LOGW(TAG, "ToF-B fail — LPN GPIO%d 未出 0x29（勿把 B 当成 A@0x2A）",
+                 PIN_TOF_B_XSHUT);
         xshut_set(PIN_TOF_B_XSHUT, 0);
     }
 
@@ -182,12 +231,15 @@ static esp_err_t hw_init_dual(void)
         return ESP_FAIL;
     }
     s_ranging = true;
-    ESP_LOGI(TAG, "tof HW ready A=%d B=%d", (int)s_hw_a, (int)s_hw_b);
+    ESP_LOGI(TAG, "tof HW ready A=%d B=%d (A@0x54 B@0x52)", (int)s_hw_a, (int)s_hw_b);
     return ESP_OK;
 }
 
+static bool s_bringup_done;
+
 esp_err_t tof_init(void)
 {
+    /* 只做总线/脚；双机 init（软 I2C 下固件）放到 tof_task，与单测同上下文 */
     esp_err_t err = i2c_bus_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "i2c init fail %s", esp_err_to_name(err));
@@ -200,7 +252,6 @@ esp_err_t tof_init(void)
         .pin_bit_mask = (1ULL << PIN_TOF_A_XSHUT) | (1ULL << PIN_TOF_B_XSHUT),
     };
     gpio_config(&io);
-    /* 先输出低，避免上电瞬间双机同址 */
     xshut_set(PIN_TOF_A_XSHUT, 0);
     xshut_set(PIN_TOF_B_XSHUT, 0);
 
@@ -213,17 +264,25 @@ esp_err_t tof_init(void)
         gpio_config(&in);
     }
 
-    err = hw_init_dual();
-    if (err != ESP_OK) {
+    s_bringup_done = false;
+    s_hw_ok = false;
+    ESP_LOGI(TAG, "tof pins ready — HW bringup deferred to tof_task");
+    return ESP_OK;
+}
+
+esp_err_t tof_ensure_hw(void)
+{
+    if (s_bringup_done) {
+        return s_hw_ok ? ESP_OK : ESP_FAIL;
+    }
+    s_bringup_done = true;
+    esp_err_t err = hw_init_dual();
+    s_hw_ok = (err == ESP_OK);
+    if (!s_hw_ok) {
         ESP_LOGE(TAG, "HW init failed — LPN→GPIO%d/%d  SDA%d SCL%d",
                  PIN_TOF_A_XSHUT, PIN_TOF_B_XSHUT, PIN_I2C_SDA, PIN_I2C_SCL);
-        s_hw_ok = false;
-        return ESP_OK; /* 其它模块继续 */
     }
-
-    s_hw_ok = true;
-    ESP_LOGI(TAG, "tof init (HW VL53L5CX A=%d B=%d)", (int)s_hw_a, (int)s_hw_b);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t tof_read_both(uint16_t a[APP_TOF_ZONE_N], uint16_t b[APP_TOF_ZONE_N])
