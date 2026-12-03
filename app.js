@@ -223,7 +223,6 @@ function applyCloudPayload(data, opts = {}) {
 
 function setSyncStatus(state, text) {
   const el = document.getElementById("sync-status");
-  const tip = document.getElementById("remote-tip");
   if (!el) return;
   if (!text) {
     el.hidden = true;
@@ -233,11 +232,6 @@ function setSyncStatus(state, text) {
   el.hidden = false;
   el.dataset.state = state;
   el.textContent = text;
-  if (tip) {
-    tip.textContent = remoteConfig().enabled
-      ? "已开启云端同步：任意电脑改完，其他电脑刷新后可见。免费额度约 100KB，封面请尽量用图片链接；本机上传的大图只留在本机。"
-      : "未配置云端。请在 config.js 填写 remote.binId 和 remote.apiKey 后重新发布。";
-  }
 }
 
 let syncTimer = null;
@@ -343,22 +337,6 @@ function queueCloudSync() {
       syncing = false;
     }
   }, 450);
-}
-
-async function syncNow() {
-  const { enabled } = remoteConfig();
-  if (!enabled) {
-    alert("还没配置云端。打开 config.js，按注释填写 JSONBin 的 binId 和 apiKey，再重新发布。");
-    return;
-  }
-  try {
-    setSyncStatus("syncing", "正在同步…");
-    await pullCloud();
-    render();
-  } catch (err) {
-    setSyncStatus("error", "同步失败");
-    alert("同步失败：" + (err.message || "请稍后重试"));
-  }
 }
 
 function isLocalId(id) {
@@ -564,12 +542,6 @@ async function showApp() {
     }
   } else {
     setSyncStatus("off", "仅本机存储（未配置云端）");
-  }
-  const tip = document.getElementById("remote-tip");
-  if (tip) {
-    tip.textContent = remoteConfig().enabled
-      ? "已开启云端同步：任意电脑改完，其他电脑刷新后可见。免费额度约 100KB，封面请尽量用图片链接；本机上传的大图只留在本机。"
-      : "未配置云端。请在 config.js 填写 remote.binId 和 remote.apiKey 后重新发布。";
   }
   render();
 }
@@ -1316,7 +1288,6 @@ document.getElementById("btn-lock").addEventListener("click", () => {
 document.getElementById("btn-add").addEventListener("click", () => openEditor(null));
 document.getElementById("btn-manage").addEventListener("click", () => openManager());
 document.getElementById("btn-manager-close").addEventListener("click", () => manager.close());
-document.getElementById("btn-sync-now").addEventListener("click", () => syncNow());
 document.getElementById("btn-random").addEventListener("click", () => showRandom());
 document.getElementById("btn-random-again").addEventListener("click", () => showRandom());
 document.getElementById("btn-random-close").addEventListener("click", () => randomDialog.close());
