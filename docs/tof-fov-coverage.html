@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ToF 视场覆盖示意 · Ridership</title>
+  <style>
+    :root {
+      --fg: #1a1a1a;
+      --muted: #5c5c5c;
+      --border: #c8c8c8;
+      --card: #f4f4f4;
+      --blue: #2f6fed;
+      --cyan: #0d9488;
+      --orange: #c45c16;
+      --bg: #fafafa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      font: 15px/1.5 system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--fg);
+      background: var(--bg);
+    }
+    main { max-width: 760px; margin: 0 auto; }
+    h1 { font-size: 1.35rem; font-weight: 600; margin: 0 0 8px; }
+    .lead { color: var(--muted); margin: 0 0 28px; font-size: 0.95rem; }
+    section { margin-bottom: 36px; }
+    .meta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px 16px;
+      margin-bottom: 12px;
+      align-items: baseline;
+    }
+    .meta h2 { font-size: 1.05rem; font-weight: 600; margin: 0; }
+    .meta .sub { color: var(--muted); font-size: 0.9rem; }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.85rem; color: var(--muted); }
+    .swatch {
+      display: inline-block;
+      width: 10px; height: 10px;
+      border-radius: 2px;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    .swatch.blue { background: var(--blue); }
+    .swatch.cyan { background: var(--cyan); }
+    .swatch.orange { background: var(--orange); }
+    svg { width: 100%; height: auto; display: block; background: #fff; border: 1px solid var(--border); border-radius: 8px; }
+    .note { color: var(--muted); font-size: 0.85rem; margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>双 VL53L5CX 覆盖示意</h1>
+    <p class="lead">顶装朝下 · 约 45° 视场 · 装高 2.3 m 时地面覆盖直径约 1.9 m · 两颗前后约 10 cm · 门宽 ≤1.2 m。数值为估算，非实测标定。</p>
+
+    <section>
+      <div class="meta">
+        <div>
+          <h2>侧视 · 单颗锥形视场</h2>
+          <div class="sub">约 45°，装高 2.3 m</div>
+        </div>
+        <div class="legend">
+          <span><i class="swatch blue"></i>ToF 视场</span>
+          <span><i class="swatch orange"></i>门宽 ≤1.2 m</span>
+        </div>
+      </div>
+      <svg viewBox="0 0 736 260" role="img" aria-label="侧视：天花板朝下 ToF 锥形覆盖地面">
+        <line x1="40" y1="36" x2="696" y2="36" stroke="var(--border)" stroke-width="1" stroke-dasharray="4 4"/>
+        <text x="48" y="28" fill="var(--muted)" font-size="13">天花板</text>
+
+        <rect x="348" y="28" width="40" height="16" rx="2" fill="var(--card)" stroke="var(--fg)" stroke-width="1.5"/>
+        <circle cx="358" cy="36" r="4" fill="var(--blue)"/>
+        <circle cx="378" cy="36" r="4" fill="var(--blue)"/>
+        <text x="398" y="40" fill="var(--fg)" font-size="13">板（朝下）</text>
+
+        <path d="M358 44 L248 220 L468 220 Z" fill="var(--blue)" fill-opacity="0.18" stroke="var(--blue)" stroke-width="1.5"/>
+        <path d="M378 44 L268 220 L488 220 Z" fill="var(--blue)" fill-opacity="0.12" stroke="var(--blue)" stroke-width="1" stroke-dasharray="3 3"/>
+
+        <line x1="368" y1="44" x2="368" y2="220" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3"/>
+        <text x="376" y="130" fill="var(--muted)" font-size="13">~2.3 m</text>
+
+        <line x1="40" y1="220" x2="696" y2="220" stroke="var(--fg)" stroke-width="1.5"/>
+        <text x="48" y="244" fill="var(--muted)" font-size="13">地面</text>
+
+        <line x1="248" y1="228" x2="488" y2="228" stroke="var(--border)" stroke-width="1"/>
+        <text x="330" y="248" fill="var(--muted)" font-size="13">覆盖直径 ~1.9 m</text>
+
+        <rect x="308" y="214" width="120" height="12" fill="var(--orange)" fill-opacity="0.35" stroke="var(--orange)" stroke-width="1"/>
+        <text x="318" y="208" fill="var(--orange)" font-size="13">门宽 ≤1.2 m</text>
+      </svg>
+    </section>
+
+    <section>
+      <div class="meta">
+        <div>
+          <h2>俯视 · 前后双 ToF</h2>
+          <div class="sub">连线顺着走人方向</div>
+        </div>
+        <div class="legend">
+          <span><i class="swatch blue"></i>ToF 覆盖</span>
+          <span><i class="swatch cyan"></i>相机</span>
+          <span><i class="swatch orange"></i>门线</span>
+        </div>
+      </div>
+      <svg viewBox="0 0 736 300" role="img" aria-label="俯视：双 ToF 前后布置与门线">
+        <rect x="268" y="40" width="200" height="220" rx="4" fill="#eee" stroke="var(--border)" stroke-width="1"/>
+        <text x="330" y="32" fill="var(--muted)" font-size="13">通道 / 门洞</text>
+
+        <ellipse cx="368" cy="110" rx="95" ry="95" fill="var(--blue)" fill-opacity="0.14" stroke="var(--blue)" stroke-width="1.5"/>
+        <ellipse cx="368" cy="190" rx="95" ry="95" fill="var(--blue)" fill-opacity="0.14" stroke="var(--blue)" stroke-width="1.5"/>
+
+        <line x1="268" y1="150" x2="468" y2="150" stroke="var(--orange)" stroke-width="2"/>
+        <text x="478" y="154" fill="var(--orange)" font-size="13">门线 gate</text>
+
+        <circle cx="368" cy="110" r="7" fill="var(--blue)" stroke="var(--fg)" stroke-width="1"/>
+        <text x="382" y="114" fill="var(--fg)" font-size="13">ToF-A</text>
+        <circle cx="368" cy="150" r="6" fill="var(--cyan)" stroke="var(--fg)" stroke-width="1"/>
+        <text x="382" y="154" fill="var(--fg)" font-size="13">相机</text>
+        <circle cx="368" cy="190" r="7" fill="var(--blue)" stroke="var(--fg)" stroke-width="1"/>
+        <text x="382" y="194" fill="var(--fg)" font-size="13">ToF-B</text>
+
+        <line x1="368" y1="117" x2="368" y2="183" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3"/>
+        <text x="248" y="154" fill="var(--muted)" font-size="13">~10 cm</text>
+
+        <text x="80" y="80" fill="var(--muted)" font-size="13">门外</text>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+            <path d="M0,0 L6,3 L0,6 Z" fill="var(--fg)"/>
+          </marker>
+        </defs>
+        <path d="M100 100 L100 200" stroke="var(--fg)" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+        <text x="72" y="220" fill="var(--muted)" font-size="13">门内 · 进</text>
+
+        <text x="520" y="148" fill="var(--muted)" font-size="13">左右靠视场扫</text>
+        <text x="520" y="168" fill="var(--muted)" font-size="13">不是左右装两颗</text>
+      </svg>
+    </section>
+
+    <p class="note">安装：板水平贴天花板、镜头朝下；两颗 ToF 连线 = 通行方向，相机对准门缝上方。进出反了可整机转 180° 或微调 gate。</p>
+  </main>
+</body>
+</html>

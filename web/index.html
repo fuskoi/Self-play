@@ -1,0 +1,1337 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>客流计数 · 控制台</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,500;0,9..40,700;1,9..40,500&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+  <style>
+    :root {
+      --bg: #0e1412;
+      --panel: #17201c;
+      --line: #2a3a33;
+      --text: #e8f0eb;
+      --muted: #8aa396;
+      --accent: #3dba7a;
+      --accent-dim: #2a7a52;
+      --warn: #e6a23c;
+      --danger: #e05656;
+      --mqtt: #4aa3ff;
+      --radius: 12px;
+      --font: "DM Sans", system-ui, sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      font-family: var(--font);
+      color: var(--text);
+      background:
+        radial-gradient(900px 420px at 10% -10%, #1a3d2e 0%, transparent 55%),
+        radial-gradient(700px 380px at 100% 0%, #1a2830 0%, transparent 50%),
+        var(--bg);
+    }
+    main {
+      max-width: 440px;
+      margin: 0 auto;
+      padding: 1.25rem 1rem 2.5rem;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.45rem;
+      letter-spacing: -0.02em;
+    }
+    header p {
+      margin: 0.35rem 0 1rem;
+      color: var(--muted);
+      font-size: 0.9rem;
+      line-height: 1.4;
+    }
+    .tabs {
+      display: flex;
+      gap: 0.35rem;
+      margin-bottom: 0.9rem;
+      padding: 0.25rem;
+      background: color-mix(in srgb, var(--panel) 80%, black);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+    }
+    .tabs button {
+      flex: 1;
+      border: 0;
+      border-radius: 999px;
+      padding: 0.55rem 0.4rem;
+      font: inherit;
+      font-weight: 600;
+      font-size: 0.82rem;
+      cursor: pointer;
+      background: transparent;
+      color: var(--muted);
+      transition: color 0.22s ease, background 0.22s ease, transform 0.15s ease;
+    }
+    .tabs button:active { transform: scale(0.97); }
+    .tabs button.active {
+      background: var(--accent);
+      color: #062015;
+    }
+    .tabs button.active[data-tab="wifi"],
+    .tabs button.active[data-tab="lte"] {
+      background: var(--mqtt);
+      color: #041018;
+    }
+    .panel {
+      display: none;
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    .panel.active {
+      display: block;
+      animation: panelIn 0.28s ease forwards;
+    }
+    @keyframes panelIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .card {
+      background: color-mix(in srgb, var(--panel) 92%, black);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 1rem;
+      margin-bottom: 0.85rem;
+      transition: border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+    .row {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.5rem;
+    }
+    .stat {
+      background: #101816;
+      border-radius: 10px;
+      padding: 0.75rem 0.5rem;
+      text-align: center;
+      border: 1px solid var(--line);
+    }
+    .stat b {
+      display: block;
+      font-family: var(--mono);
+      font-size: 1.55rem;
+      font-weight: 600;
+      line-height: 1.1;
+      transition: color 0.2s ease;
+    }
+    .stat b.flash { color: var(--accent); animation: tick 0.35s ease; }
+    @keyframes tick {
+      0% { transform: scale(1); }
+      40% { transform: scale(1.06); }
+      100% { transform: scale(1); }
+    }
+    .stat span {
+      font-size: 0.72rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .meta {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.4rem 0.75rem;
+      margin-top: 0.75rem;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .meta strong { color: var(--text); font-family: var(--mono); font-weight: 500; }
+    label {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin: 0.55rem 0 0.25rem;
+    }
+    input, select {
+      width: 100%;
+      padding: 0.65rem 0.7rem;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: #101816;
+      color: var(--text);
+      font: inherit;
+    }
+    input:focus, select:focus {
+      outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+      border-color: var(--accent-dim);
+    }
+    .btn {
+      font: inherit;
+      font-weight: 600;
+      border: 0;
+      border-radius: 999px;
+      padding: 0.65rem 1rem;
+      cursor: pointer;
+      background: var(--accent);
+      color: #062015;
+      transition: transform 0.15s ease, opacity 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
+      box-shadow: 0 1px 0 color-mix(in srgb, black 18%, transparent);
+    }
+    .btn:hover:not(:disabled) { filter: brightness(1.06); }
+    .btn:active:not(:disabled) { transform: scale(0.96); }
+    .btn.mqtt { background: var(--mqtt); color: #041018; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
+    .btn.busy {
+      opacity: 0.85;
+      pointer-events: none;
+      position: relative;
+    }
+    .btn.busy::after {
+      content: "";
+      display: inline-block;
+      width: 0.7em;
+      height: 0.7em;
+      margin-left: 0.45em;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      vertical-align: -0.05em;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .btn.ghost {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--line);
+      box-shadow: none;
+    }
+    .btn.danger { background: var(--danger); color: #fff; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.25rem 0.65rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      transition: color 0.25s ease, border-color 0.25s ease, background 0.25s ease;
+    }
+    .pill::before {
+      content: "";
+      width: 0.45rem;
+      height: 0.45rem;
+      border-radius: 50%;
+      background: currentColor;
+      opacity: 0.55;
+    }
+    .pill.on {
+      color: var(--accent);
+      border-color: var(--accent-dim);
+      background: color-mix(in srgb, var(--accent) 12%, transparent);
+    }
+    .pill.on::before { opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+    .pill.busy {
+      color: var(--warn);
+      border-color: color-mix(in srgb, var(--warn) 50%, var(--line));
+    }
+    .pill.busy::before { animation: pulse 1s ease infinite; }
+    @keyframes pulse {
+      0%, 100% { opacity: 0.35; }
+      50% { opacity: 1; }
+    }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 1.25rem;
+      transform: translateX(-50%) translateY(120%);
+      max-width: min(92vw, 360px);
+      padding: 0.7rem 1rem;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--panel) 92%, black);
+      border: 1px solid var(--line);
+      color: var(--text);
+      font-size: 0.85rem;
+      box-shadow: 0 12px 40px color-mix(in srgb, black 45%, transparent);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease;
+      z-index: 40;
+    }
+    .toast.show {
+      transform: translateX(-50%) translateY(0);
+      opacity: 1;
+    }
+    .log, .raw {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--muted);
+      max-height: 8rem;
+      overflow: auto;
+      white-space: pre-wrap;
+      margin: 0;
+    }
+    .hint {
+      font-size: 0.78rem;
+      color: var(--muted);
+      line-height: 1.45;
+      margin-top: 0.5rem;
+    }
+    h2 { margin: 0 0 0.65rem; font-size: 0.95rem; }
+    .guide {
+      font-size: 0.8rem;
+      color: var(--muted);
+      line-height: 1.5;
+      margin: 0 0 0.9rem;
+      padding: 0.65rem 0.75rem;
+      border: 1px dashed var(--line);
+      border-radius: var(--radius);
+      background: color-mix(in srgb, var(--panel) 70%, transparent);
+    }
+    .guide strong { color: var(--text); font-weight: 600; }
+    .warn-banner {
+      display: none;
+      font-size: 0.8rem;
+      line-height: 1.45;
+      margin-bottom: 0.75rem;
+      padding: 0.65rem 0.75rem;
+      border-radius: var(--radius);
+      border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--line));
+      color: var(--warn);
+      background: color-mix(in srgb, var(--warn) 12%, transparent);
+    }
+    .warn-banner.show { display: block; }
+    .ready-banner {
+      margin-bottom: 0.85rem;
+      padding: 0.75rem 0.85rem;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: color-mix(in srgb, var(--panel) 88%, black);
+      font-size: 0.88rem;
+      line-height: 1.45;
+    }
+    .ready-banner .title {
+      font-weight: 700;
+      margin-bottom: 0.25rem;
+    }
+    .ready-banner .mods {
+      color: var(--muted);
+      font-size: 0.8rem;
+      font-family: var(--mono);
+    }
+    .ready-banner.ok {
+      border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+      background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+    }
+    .ready-banner.ok .title { color: var(--accent); }
+    .ready-banner.wait {
+      border-color: color-mix(in srgb, var(--warn) 45%, var(--line));
+      background: color-mix(in srgb, var(--warn) 12%, var(--panel));
+    }
+    .ready-banner.wait .title { color: var(--warn); }
+    .ready-banner.bad {
+      border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+      background: color-mix(in srgb, var(--danger) 12%, var(--panel));
+    }
+    .ready-banner.bad .title { color: var(--danger); }
+    .ready-banner.idle .title { color: var(--muted); }
+    details.advanced {
+      margin-top: 0.75rem;
+      border-top: 1px solid var(--line);
+      padding-top: 0.55rem;
+    }
+    details.advanced > summary {
+      cursor: pointer;
+      color: var(--muted);
+      font-size: 0.82rem;
+      font-weight: 600;
+      list-style: none;
+    }
+    details.advanced > summary::-webkit-details-marker { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>客流计数</h1>
+      <p>一个页面：近场 BLE 配网看数，或 Wi‑Fi / 4G MQTT 远程看数。</p>
+    </header>
+    <p class="guide">
+      <strong>装机建议：</strong>量安装高度并下发 → 空场标定 → 人走几趟微调门线 → 再测准确率。
+      门线默认 3.5；调大往 B 侧、调小往 A 侧。
+    </p>
+
+    <nav class="tabs" role="tablist">
+      <button type="button" class="active" data-tab="ble" role="tab" aria-selected="true">BLE</button>
+      <button type="button" data-tab="wifi" role="tab" aria-selected="false">Wi‑Fi MQTT</button>
+      <button type="button" data-tab="lte" role="tab" aria-selected="false">4G MQTT</button>
+    </nav>
+
+    <div id="readyBanner" class="ready-banner idle" role="status" aria-live="polite">
+      <div class="title" id="readyTitle">等待设备遥测…</div>
+      <div class="mods" id="readyMods">连接 BLE / MQTT 后显示模组状态</div>
+    </div>
+
+    <!-- —— BLE —— -->
+    <div id="panel-ble" class="panel active" role="tabpanel">
+      <div class="row" style="margin-bottom:0.75rem">
+        <span id="bleSupport" class="pill">检测中…</span>
+        <span id="bleState" class="pill">未连接</span>
+        <span id="bleDevNet" class="pill" title="板子当前上报通道">设备 · —</span>
+      </div>
+
+      <section class="card">
+        <div class="row">
+          <button id="btnBleConnect" class="btn" type="button">连接设备</button>
+          <button id="btnBleConnectAll" class="btn ghost" type="button">显示全部</button>
+          <button id="btnBleDisconnect" class="btn ghost" type="button" disabled>断开</button>
+        </div>
+        <p class="hint">Chrome / Bluefy。板子上电广播 PC-…；LightBlue 先断开；弹窗里选 PC- 设备。</p>
+      </section>
+
+      <section class="card">
+        <h2>实时</h2>
+        <div class="stats">
+          <div class="stat"><b id="bleIn">—</b><span>进入</span></div>
+          <div class="stat"><b id="bleOut">—</b><span>离开</span></div>
+          <div class="stat"><b id="bleOcc">—</b><span>在场</span></div>
+        </div>
+        <div class="meta">
+          <div>设备 <strong id="bleId">—</strong></div>
+          <div>网络 <strong id="bleNet">—</strong></div>
+          <div>电量 <strong id="bleBat">—</strong></div>
+          <div>告警 <strong id="bleAlarm">—</strong></div>
+          <div>标定 <strong id="bleCal">—</strong></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Wi‑Fi 配网</h2>
+        <label for="ssid">SSID</label>
+        <input id="ssid" autocomplete="off" placeholder="路由器名称" />
+        <label for="pass">密码</label>
+        <input id="pass" type="password" placeholder="可留空" />
+        <div class="row" style="margin-top:0.75rem">
+          <button id="btnWifi" class="btn" type="button" disabled>写入 Wi‑Fi</button>
+        </div>
+        <p class="hint">只负责把路由器账号写到板子；看远程数据请用上面的 MQTT 标签。</p>
+      </section>
+
+      <section class="card">
+        <h2>控制</h2>
+        <div class="row">
+          <button id="btnClear" class="btn danger" type="button" disabled>清零</button>
+          <button id="btnCal" class="btn ghost" type="button" disabled>空场标定</button>
+          <button id="btnStatus" class="btn ghost" type="button" disabled>刷新</button>
+        </div>
+        <label for="height">安装高度（米）</label>
+        <div class="row">
+          <input id="height" type="number" min="1.5" max="3.5" step="0.1" value="2.3" style="flex:1" />
+          <button id="btnHeight" class="btn ghost" type="button" disabled>下发</button>
+        </div>
+        <label for="gate">门线位置</label>
+        <div class="row">
+          <input id="gate" type="number" min="1" max="7" step="0.1" value="3.5" style="flex:1" />
+          <button id="btnGate" class="btn ghost" type="button" disabled>下发</button>
+        </div>
+        <p class="hint">默认 3.5。调大往 B、调小往 A。改完走几趟看进出时机。</p>
+        <details class="advanced">
+          <summary>高级：阈值 / 待机 / 网络</summary>
+          <label for="thresh">超员阈值</label>
+          <div class="row">
+            <input id="thresh" type="number" min="1" max="99" value="3" style="flex:1" />
+            <button id="btnThresh" class="btn ghost" type="button" disabled>下发</button>
+          </div>
+          <label for="idleSec">无人待机（秒）</label>
+          <div class="row">
+            <input id="idleSec" type="number" min="3" max="3600" step="1" value="60" style="flex:1" />
+            <button id="btnIdle" class="btn ghost" type="button" disabled>下发</button>
+          </div>
+          <p class="hint">默认 60；验收可用 15。范围 3～3600。</p>
+          <label for="netMode">网络模式</label>
+          <div class="row">
+            <select id="netMode" style="flex:1">
+              <option value="wifi">wifi</option>
+              <option value="lte">lte</option>
+              <option value="auto">auto</option>
+            </select>
+            <button id="btnNet" class="btn ghost" type="button" disabled>切换</button>
+          </div>
+        </details>
+      </section>
+
+      <section class="card">
+        <h2>日志</h2>
+        <pre id="bleLog" class="log"></pre>
+      </section>
+    </div>
+
+    <!-- —— Wi‑Fi MQTT —— -->
+    <div id="panel-wifi" class="panel" role="tabpanel" hidden>
+      <div class="row" style="margin-bottom:0.75rem">
+        <span id="wifiState" class="pill" title="本页浏览器是否已订阅 broker">页面未订阅</span>
+        <span id="wifiDevNet" class="pill" title="板子当前上报通道">设备 · —</span>
+      </div>
+      <div id="wifiChannelWarn" class="warn-banner">板子当前不在 Wi‑Fi 通道，本页命令到不了。请切到「4G MQTT」或用 BLE 操作。</div>
+      <section class="card">
+        <label for="wifiUrl">Broker WebSocket</label>
+        <input id="wifiUrl" value="wss://broker.emqx.io:8084/mqtt" />
+        <label for="wifiTopic">遥测 Topic</label>
+        <input id="wifiTopic" value="device/pcounter-5fbb60/telemetry" />
+        <label for="wifiCmd">命令 Topic</label>
+        <input id="wifiCmd" value="device/pcounter-5fbb60/cmd" />
+        <p class="hint">遥测改后缀后，命令 topic 会自动同步为同前缀 <code>/cmd</code>。</p>
+        <div class="row">
+          <button id="btnWifiMqttConnect" class="btn mqtt" type="button">连接</button>
+          <button id="btnWifiMqttDisconnect" class="btn ghost" type="button" disabled>断开</button>
+        </div>
+      </section>
+      <section class="card">
+        <h2>当前</h2>
+        <div class="stats">
+          <div class="stat"><b id="wifiIn">—</b><span>进入</span></div>
+          <div class="stat"><b id="wifiOut">—</b><span>离开</span></div>
+          <div class="stat"><b id="wifiOcc">—</b><span>在场</span></div>
+        </div>
+        <div class="meta">
+          <div>设备 <strong id="wifiId">—</strong></div>
+          <div>网络 <strong id="wifiNet">—</strong></div>
+          <div>电量 <strong id="wifiBat">—</strong></div>
+          <div>告警 <strong id="wifiAlarm">—</strong></div>
+          <div>标定 <strong id="wifiCal">—</strong></div>
+          <div>更新 <strong id="wifiTs">—</strong></div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>控制</h2>
+        <div class="row">
+          <button id="btnWifiClear" class="btn danger" type="button" disabled>清零</button>
+          <button id="btnWifiCal" class="btn mqtt" type="button" disabled>空场标定</button>
+          <button id="btnWifiStatus" class="btn ghost" type="button" disabled>刷新</button>
+        </div>
+        <p class="hint">「页面已订阅」≠「设备通道」。写路由器密码请用 BLE。</p>
+        <label for="wifiHeight">安装高度（米）</label>
+        <div class="row">
+          <input id="wifiHeight" type="number" min="1.5" max="3.5" step="0.1" value="2.3" style="flex:1" />
+          <button id="btnWifiHeight" class="btn ghost" type="button" disabled>下发</button>
+        </div>
+        <label for="wifiGate">门线位置</label>
+        <div class="row">
+          <input id="wifiGate" type="number" min="1" max="7" step="0.1" value="3.5" style="flex:1" />
+          <button id="btnWifiGate" class="btn ghost" type="button" disabled>下发</button>
+        </div>
+        <p class="hint">默认 3.5。调大往 B、调小往 A。</p>
+        <details class="advanced">
+          <summary>高级：阈值 / 待机 / 网络</summary>
+          <label for="wifiThresh">超员阈值</label>
+          <div class="row">
+            <input id="wifiThresh" type="number" min="1" max="99" value="3" style="flex:1" />
+            <button id="btnWifiThresh" class="btn ghost" type="button" disabled>下发</button>
+          </div>
+          <label for="wifiIdle">无人待机（秒）</label>
+          <div class="row">
+            <input id="wifiIdle" type="number" min="3" max="3600" step="1" value="60" style="flex:1" />
+            <button id="btnWifiIdle" class="btn ghost" type="button" disabled>下发</button>
+          </div>
+          <label for="wifiNetMode">网络模式</label>
+          <div class="row">
+            <select id="wifiNetMode" style="flex:1">
+              <option value="wifi">wifi</option>
+              <option value="lte">lte</option>
+              <option value="auto">auto</option>
+            </select>
+            <button id="btnWifiNet" class="btn ghost" type="button" disabled>切换</button>
+          </div>
+        </details>
+      </section>
+      <section class="card">
+        <h2>最近报文</h2>
+        <pre id="wifiRaw" class="raw">等待消息…</pre>
+      </section>
+    </div>
+
+    <!-- —— 4G MQTT —— -->
+    <div id="panel-lte" class="panel" role="tabpanel" hidden>
+      <div class="row" style="margin-bottom:0.75rem">
+        <span id="lteState" class="pill" title="本页浏览器是否已订阅 broker">页面未订阅</span>
+        <span id="lteDevNet" class="pill" title="板子当前上报通道">设备 · —</span>
+      </div>
+      <div id="lteChannelWarn" class="warn-banner">板子当前不在 4G 通道，本页命令到不了。请切到「Wi‑Fi MQTT」或用 BLE 操作。</div>
+      <section class="card">
+        <label for="lteUrl">Broker WebSocket</label>
+        <input id="lteUrl" value="wss://broker.emqx.io:8084/mqtt" />
+        <label for="lteTopic">遥测 Topic</label>
+        <input id="lteTopic" value="ridership/telemetry" />
+        <label for="lteCmd">命令 Topic</label>
+        <input id="lteCmd" value="ridership/cmd" />
+        <p class="hint">4G 默认遥测 <code>ridership/telemetry</code>，命令 <code>ridership/cmd</code>。</p>
+        <div class="row">
+          <button id="btnLteMqttConnect" class="btn mqtt" type="button">连接</button>
+          <button id="btnLteMqttDisconnect" class="btn ghost" type="button" disabled>断开</button>
+        </div>
+      </section>
+      <section class="card">
+        <h2>当前</h2>
+        <div class="stats">
+          <div class="stat"><b id="lteIn">—</b><span>进入</span></div>
+          <div class="stat"><b id="lteOut">—</b><span>离开</span></div>
+          <div class="stat"><b id="lteOcc">—</b><span>在场</span></div>
+        </div>
+        <div class="meta">
+          <div>设备 <strong id="lteId">—</strong></div>
+          <div>网络 <strong id="lteNet">—</strong></div>
+          <div>电量 <strong id="lteBat">—</strong></div>
+          <div>告警 <strong id="lteAlarm">—</strong></div>
+          <div>标定 <strong id="lteCal">—</strong></div>
+          <div>更新 <strong id="lteTs">—</strong></div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>控制</h2>
+        <div class="row">
+          <button id="btnLteClear" class="btn danger" type="button" disabled>清零</button>
+          <button id="btnLteCal" class="btn mqtt" type="button" disabled>空场标定</button>
+          <button id="btnLteStatus" class="btn ghost" type="button" disabled>刷新</button>
+        </div>
+        <p class="hint">「页面已订阅」≠「设备通道」。写路由器密码请用 BLE。</p>
+        <label for="lteHeight">安装高度（米）</label>
+        <div class="row">
+          <input id="lteHeight" type="number" min="1.5" max="3.5" step="0.1" value="2.3" style="flex:1" />
+          <button id="btnLteHeight" class="btn ghost" type="button" disabled>下发</button>
+        </div>
+        <label for="lteGate">门线位置</label>
+        <div class="row">
+          <input id="lteGate" type="number" min="1" max="7" step="0.1" value="3.5" style="flex:1" />
+          <button id="btnLteGate" class="btn ghost" type="button" disabled>下发</button>
+        </div>
+        <p class="hint">默认 3.5。调大往 B、调小往 A。</p>
+        <details class="advanced">
+          <summary>高级：阈值 / 待机 / 网络</summary>
+          <label for="lteThresh">超员阈值</label>
+          <div class="row">
+            <input id="lteThresh" type="number" min="1" max="99" value="3" style="flex:1" />
+            <button id="btnLteThresh" class="btn ghost" type="button" disabled>下发</button>
+          </div>
+          <label for="lteIdle">无人待机（秒）</label>
+          <div class="row">
+            <input id="lteIdle" type="number" min="3" max="3600" step="1" value="60" style="flex:1" />
+            <button id="btnLteIdle" class="btn ghost" type="button" disabled>下发</button>
+          </div>
+          <label for="lteNetMode">网络模式</label>
+          <div class="row">
+            <select id="lteNetMode" style="flex:1">
+              <option value="wifi">wifi</option>
+              <option value="lte">lte</option>
+              <option value="auto">auto</option>
+            </select>
+            <button id="btnLteNet" class="btn ghost" type="button" disabled>切换</button>
+          </div>
+        </details>
+      </section>
+      <section class="card">
+        <h2>最近报文</h2>
+        <pre id="lteRaw" class="raw">等待消息…</pre>
+      </section>
+    </div>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let toastTimer = null;
+    function toast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+    }
+    function setBusy(btn, on, labelBusy, labelIdle) {
+      if (!btn) return;
+      btn.classList.toggle("busy", !!on);
+      btn.disabled = !!on || btn.dataset.keepDisabled === "1";
+      if (on) {
+        if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+        if (labelBusy) btn.textContent = labelBusy;
+      } else {
+        btn.textContent = labelIdle || btn.dataset.label || btn.textContent;
+        delete btn.dataset.label;
+      }
+    }
+    function setPill(id, text, mode) {
+      const el = $(id);
+      if (!el) return;
+      el.textContent = text;
+      el.classList.toggle("on", mode === "on");
+      el.classList.toggle("busy", mode === "busy");
+    }
+    function setStat(el, value) {
+      if (!el) return;
+      const next = value ?? "—";
+      if (el.textContent !== String(next)) {
+        el.textContent = next;
+        el.classList.remove("flash");
+        void el.offsetWidth;
+        el.classList.add("flash");
+      }
+    }
+
+    /* —— Tabs —— */
+    document.querySelectorAll(".tabs button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tab = btn.dataset.tab;
+        document.querySelectorAll(".tabs button").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+          b.setAttribute("aria-selected", b === btn ? "true" : "false");
+        });
+        document.querySelectorAll(".panel").forEach((p) => {
+          const on = p.id === "panel-" + tab;
+          p.classList.toggle("active", on);
+          p.hidden = !on;
+        });
+      });
+    });
+
+    let deviceNet = "—";
+    let wifiMqttLive = false;
+    let lteMqttLive = false;
+    let syncingParams = false;
+
+    function channelMatches(tab) {
+      if (!deviceNet || deviceNet === "—" || deviceNet === "auto") return true;
+      if (tab === "wifi") return deviceNet === "wifi";
+      if (tab === "lte") return deviceNet === "lte";
+      return true;
+    }
+
+    function refreshChannelGates() {
+      const wifiOk = channelMatches("wifi");
+      const lteOk = channelMatches("lte");
+      $("wifiChannelWarn")?.classList.toggle("show", wifiMqttLive && !wifiOk);
+      $("lteChannelWarn")?.classList.toggle("show", lteMqttLive && !lteOk);
+      if (typeof window.__wifiSetCmdEnabled === "function") {
+        window.__wifiSetCmdEnabled(wifiMqttLive && wifiOk);
+      }
+      if (typeof window.__lteSetCmdEnabled === "function") {
+        window.__lteSetCmdEnabled(lteMqttLive && lteOk);
+      }
+    }
+
+    function syncDeviceNet(net) {
+      if (!net) return;
+      deviceNet = net;
+      ["wifi", "lte", "ble"].forEach((p) => {
+        const el = $(p + "DevNet");
+        if (el) {
+          el.textContent = "设备 · " + net;
+          el.classList.toggle("on", net === "wifi" || net === "lte" || net === "auto");
+        }
+        const nm = $(p + "NetMode") || (p === "ble" ? $("netMode") : null);
+        if (nm && ["wifi", "lte", "auto"].includes(net)) nm.value = net;
+      });
+      refreshChannelGates();
+    }
+
+    function applyParamFields(o) {
+      if (syncingParams) return;
+      syncingParams = true;
+      try {
+        if (o.h != null && Number.isFinite(Number(o.h))) {
+          const v = Number(o.h).toFixed(1);
+          ["height", "wifiHeight", "lteHeight"].forEach((id) => { $(id).value = v; });
+        }
+        if (o.gate != null && Number.isFinite(Number(o.gate))) {
+          const v = Number(o.gate).toFixed(1);
+          ["gate", "wifiGate", "lteGate"].forEach((id) => { $(id).value = v; });
+        }
+        if (o.thr != null && Number.isFinite(Number(o.thr))) {
+          const v = String(Math.round(Number(o.thr)));
+          ["thresh", "wifiThresh", "lteThresh"].forEach((id) => { $(id).value = v; });
+        }
+        if (o.idle != null && Number.isFinite(Number(o.idle))) {
+          const v = String(Math.round(Number(o.idle)));
+          ["idleSec", "wifiIdle", "lteIdle"].forEach((id) => { $(id).value = v; });
+        }
+      } finally {
+        syncingParams = false;
+      }
+    }
+
+    function mirrorParam(kind, value) {
+      if (syncingParams) return;
+      syncingParams = true;
+      try {
+        const map = {
+          height: ["height", "wifiHeight", "lteHeight"],
+          gate: ["gate", "wifiGate", "lteGate"],
+          thresh: ["thresh", "wifiThresh", "lteThresh"],
+          idle: ["idleSec", "wifiIdle", "lteIdle"],
+        };
+        (map[kind] || []).forEach((id) => { $(id).value = value; });
+        savePrefs();
+      } finally {
+        syncingParams = false;
+      }
+    }
+
+    function cmdToast(obj) {
+      if (!obj || !obj.cmd) return "已发送";
+      switch (obj.cmd) {
+        case "clear_daily": return "已清零进出计数";
+        case "calibrate": return "已请求空场标定，请保持无人";
+        case "get_status": return "已请求刷新";
+        case "set_install_h": return "已保存安装高度 " + obj.install_h_m + " m";
+        case "set_gate_y": return "已保存门线 " + obj.gate_y;
+        case "set_threshold": return "已设置超员阈值 " + obj.occ_threshold;
+        case "set_idle_sec": return "已设置待机 " + obj.idle_sec + " 秒";
+        case "set_net_mode": return "已切换网络为 " + obj.mode;
+        default: return "已发送";
+      }
+    }
+
+    function modMark(v) {
+      if (v === 1 || v === true) return "✓";
+      if (v === 0 || v === false) return "×";
+      return "?";
+    }
+
+    function applyReadyBanner(o) {
+      const el = $("readyBanner");
+      const title = $("readyTitle");
+      const mods = $("readyMods");
+      if (!el || !o) return;
+      const tofA = o.tof_a, tofB = o.tof_b, cam = o.cam, oled = o.oled, cal = o.cal;
+      const hasHw =
+        tofA != null || tofB != null || cam != null || oled != null || o.ready != null;
+      mods.textContent =
+        "ToF-A " + modMark(tofA) +
+        " · ToF-B " + modMark(tofB) +
+        " · OLED " + modMark(oled) +
+        " · 相机 " + modMark(cam) +
+        " · 标定 " + modMark(cal);
+      el.classList.remove("ok", "wait", "bad", "idle");
+      if (!hasHw) {
+        el.classList.add("idle");
+        title.textContent = "固件未上报模组状态（请烧录含 ready 的版本）";
+        return;
+      }
+      const coreOk = (tofA === 1 || tofA === true) && (tofB === 1 || tofB === true) &&
+                     (oled === 1 || oled === true);
+      const ready = o.ready === 1 || o.ready === true;
+      if (ready) {
+        el.classList.add("ok");
+        title.textContent = "可以开始业务 · 模组就绪且已标定";
+      } else if (coreOk && !(cal === 1 || cal === true)) {
+        el.classList.add("wait");
+        title.textContent = "模组已加载 · 请空场标定后再测准确率";
+      } else if (!coreOk) {
+        el.classList.add("bad");
+        const miss = [];
+        if (!(tofA === 1 || tofA === true)) miss.push("ToF-A");
+        if (!(tofB === 1 || tofB === true)) miss.push("ToF-B");
+        if (!(oled === 1 || oled === true)) miss.push("OLED");
+        title.textContent = "模组未就绪：" + (miss.join("、") || "未知");
+      } else {
+        el.classList.add("wait");
+        title.textContent = "设备在线 · 等待就绪";
+      }
+    }
+
+    function applyTelem(prefix, o) {
+      setStat($(prefix + "In"), o.in ?? "—");
+      setStat($(prefix + "Out"), o.out ?? "—");
+      setStat($(prefix + "Occ"), o.occ ?? "—");
+      $(prefix + "Id").textContent = o.device_id ?? "—";
+      $(prefix + "Net").textContent = o.net ?? "—";
+      $(prefix + "Bat").textContent = o.bat != null ? o.bat + "%" : "—";
+      const a = o.alarm ?? 0;
+      const parts = [];
+      if (a & 1) parts.push("超员");
+      if (a & 2) parts.push("低电");
+      $(prefix + "Alarm").textContent = parts.length ? parts.join("+") : "无";
+      const calEl = $(prefix + "Cal");
+      if (calEl) {
+        if (o.cal === 1 || o.cal === true) calEl.textContent = "已完成";
+        else if (o.cal === 0 || o.cal === false) calEl.textContent = "未完成";
+        else calEl.textContent = "—";
+      }
+      const ts = $(prefix + "Ts");
+      if (ts) ts.textContent = o.ts != null ? String(o.ts) : "—";
+      applyParamFields(o);
+      if (o.net) syncDeviceNet(o.net);
+      applyReadyBanner(o);
+    }
+
+    /* —— BLE —— */
+    const UUID_SVC = 0xfff0;
+    const UUID_TELEM = 0xfff1;
+    const UUID_WIFI = 0xfff2;
+    const UUID_CMD = 0xfff3;
+    const UUID_INFO = 0xfff4;
+
+    let bleDevice = null;
+    let chrTelem = null, chrWifi = null, chrCmd = null, chrInfo = null;
+
+    function bleLog(msg) {
+      const t = new Date().toLocaleTimeString();
+      $("bleLog").textContent = `[${t}] ${msg}\n` + $("bleLog").textContent;
+    }
+
+    function setBleConnected(on) {
+      setPill("bleState", on ? "已连接" : "未连接", on ? "on" : "");
+      $("btnBleConnect").disabled = on;
+      $("btnBleConnectAll").disabled = on;
+      $("btnBleDisconnect").disabled = !on;
+      ["btnWifi", "btnClear", "btnCal", "btnStatus", "btnHeight", "btnGate", "btnThresh", "btnIdle", "btnNet"].forEach((id) => {
+        $(id).disabled = !on;
+      });
+    }
+
+    async function writeUtf8(chr, text) {
+      const enc = new TextEncoder().encode(text);
+      if (chr.properties.writeWithoutResponse) {
+        await chr.writeValueWithoutResponse(enc);
+      } else {
+        await chr.writeValue(enc);
+      }
+    }
+
+    function onTelem(ev) {
+      const text = new TextDecoder().decode(ev.target.value);
+      try {
+        const o = JSON.parse(text);
+        applyTelem("ble", o);
+        if (o.net) $("netMode").value = o.net;
+      } catch (e) {
+        bleLog("telemetry 解析失败: " + e.message);
+      }
+    }
+
+    async function pickDevice(all) {
+      if (all) {
+        return navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: [UUID_SVC],
+        });
+      }
+      return navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: "PC-" }],
+        optionalServices: [UUID_SVC],
+      });
+    }
+
+    async function bleConnect(all) {
+      if (!navigator.bluetooth) {
+        toast("请用 Chrome 或 iOS Bluefy");
+        return;
+      }
+      const btn = all ? $("btnBleConnectAll") : $("btnBleConnect");
+      setBusy(btn, true, "选择设备…");
+      setPill("bleState", "等待选择…", "busy");
+      try {
+        bleDevice = await pickDevice(!!all);
+        setBusy(btn, true, "连接中…");
+        setPill("bleState", "连接中…", "busy");
+        toast("正在连接 " + (bleDevice.name || "设备"));
+        bleDevice.addEventListener("gattserverdisconnected", () => {
+          bleLog("已断开");
+          setBleConnected(false);
+          toast("蓝牙已断开");
+        });
+        bleLog("连接 " + (bleDevice.name || "?"));
+        const server = await bleDevice.gatt.connect();
+        setBusy(btn, true, "同步中…");
+        const svc = await server.getPrimaryService(UUID_SVC);
+        chrTelem = await svc.getCharacteristic(UUID_TELEM);
+        chrWifi = await svc.getCharacteristic(UUID_WIFI);
+        chrCmd = await svc.getCharacteristic(UUID_CMD);
+        chrInfo = await svc.getCharacteristic(UUID_INFO);
+
+        const info = new TextDecoder().decode(await chrInfo.readValue());
+        bleLog("设备 " + info);
+        try {
+          const tip = JSON.parse(info);
+          if (tip.device_id) $("bleId").textContent = tip.device_id;
+        } catch (_) {}
+
+        await chrTelem.startNotifications();
+        chrTelem.addEventListener("characteristicvaluechanged", onTelem);
+        const first = new TextDecoder().decode(await chrTelem.readValue());
+        try {
+          const o = JSON.parse(first);
+          applyTelem("ble", o);
+          if (o.net) $("netMode").value = o.net;
+        } catch (_) {}
+        setBusy(btn, false);
+        setBleConnected(true);
+        bleLog("Notify 已开");
+        toast("已连接 " + (bleDevice.name || ""));
+      } catch (e) {
+        setBusy(btn, false);
+        const m = e && e.message ? e.message : String(e);
+        if (/cancelled|canceled/i.test(m)) {
+          bleLog("已取消选择。请再点按钮，在弹窗中选中 PC- 设备。");
+          toast("已取消");
+        } else if (/NotFound|no chooser/i.test(m)) {
+          bleLog("未找到设备。确认板子在广播，或点「显示全部蓝牙」。");
+          toast("未找到设备");
+        } else {
+          bleLog("连接失败: " + m);
+          toast("连接失败");
+        }
+        setBleConnected(false);
+      }
+    }
+
+    $("btnBleConnect").onclick = () => bleConnect(false);
+    $("btnBleConnectAll").onclick = () => bleConnect(true);
+    $("btnBleDisconnect").onclick = () => {
+      if (bleDevice && bleDevice.gatt.connected) bleDevice.gatt.disconnect();
+      setBleConnected(false);
+    };
+
+    $("btnWifi").onclick = async () => {
+      const ssid = $("ssid").value.trim();
+      const pass = $("pass").value;
+      if (!ssid) { toast("请填写 SSID"); return; }
+      try {
+        await writeUtf8(chrWifi, JSON.stringify({ ssid, pass }));
+        bleLog("已写 Wi‑Fi: " + ssid);
+        toast("已写入 Wi‑Fi：" + ssid);
+      } catch (e) {
+        bleLog("写 Wi‑Fi 失败: " + e.message);
+        toast("写 Wi‑Fi 失败");
+      }
+    };
+
+    async function sendCmd(obj) {
+      try {
+        await writeUtf8(chrCmd, JSON.stringify(obj));
+        bleLog(cmdToast(obj));
+        toast(cmdToast(obj));
+      } catch (e) {
+        bleLog("命令失败: " + e.message);
+        toast("命令失败");
+      }
+    }
+
+    $("btnClear").onclick = () => {
+      if (!confirm("确认清零进入/离开计数？")) return;
+      sendCmd({ cmd: "clear_daily" });
+    };
+    $("btnCal").onclick = () => {
+      if (!confirm("请确认视野内无人，开始空场标定？")) return;
+      sendCmd({ cmd: "calibrate" });
+    };
+    $("btnStatus").onclick = () => sendCmd({ cmd: "get_status" });
+    $("btnHeight").onclick = () => {
+      const h = Number($("height").value);
+      if (!(h >= 1.5 && h <= 3.5)) { toast("高度范围 1.5～3.5 m"); return; }
+      mirrorParam("height", h);
+      sendCmd({ cmd: "set_install_h", install_h_m: h });
+    };
+    $("btnGate").onclick = () => {
+      const g = Number($("gate").value);
+      if (!(g >= 1 && g <= 7)) { toast("门线范围 1～7"); return; }
+      mirrorParam("gate", g);
+      sendCmd({ cmd: "set_gate_y", gate_y: g });
+    };
+    $("btnThresh").onclick = () => {
+      const t = Number($("thresh").value);
+      mirrorParam("thresh", t);
+      sendCmd({ cmd: "set_threshold", occ_threshold: t });
+    };
+    $("btnIdle").onclick = () => {
+      const s = Number($("idleSec").value);
+      if (!(s >= 3 && s <= 3600)) { toast("待机范围 3～3600 秒"); return; }
+      mirrorParam("idle", s);
+      sendCmd({ cmd: "set_idle_sec", idle_sec: s });
+    };
+    $("btnNet").onclick = () => {
+      const mode = $("netMode").value;
+      sendCmd({ cmd: "set_net_mode", mode });
+      syncDeviceNet(mode);
+    };
+
+    if (navigator.bluetooth) {
+      $("bleSupport").textContent = "Web Bluetooth 可用";
+      $("bleSupport").classList.add("on");
+    } else {
+      $("bleSupport").textContent = "无 Web Bluetooth";
+    }
+
+    /* —— MQTT helpers —— */
+    function cmdFromTelem(tele) {
+      if (!tele) return "";
+      if (tele.endsWith("/telemetry")) return tele.slice(0, -"/telemetry".length) + "/cmd";
+      if (tele.endsWith("/tele")) return tele.slice(0, -"/tele".length) + "/cmd";
+      return tele.replace(/\/?$/, "") + "/cmd";
+    }
+
+    function bindTelemCmdPair(teleId, cmdId) {
+      const sync = () => {
+        const t = $(teleId).value.trim();
+        if (t) $(cmdId).value = cmdFromTelem(t);
+      };
+      $(teleId).addEventListener("change", sync);
+      $(teleId).addEventListener("blur", sync);
+    }
+    bindTelemCmdPair("wifiTopic", "wifiCmd");
+    bindTelemCmdPair("lteTopic", "lteCmd");
+
+    const LS_KEY = "ridership.web.v2";
+    function loadPrefs() {
+      try {
+        const o = JSON.parse(localStorage.getItem(LS_KEY) || "{}");
+        ["wifiUrl", "wifiTopic", "wifiCmd", "lteUrl", "lteTopic", "lteCmd",
+          "height", "wifiHeight", "lteHeight", "gate", "wifiGate", "lteGate",
+          "thresh", "wifiThresh", "lteThresh", "idleSec", "wifiIdle", "lteIdle"].forEach((id) => {
+          if (o[id] != null && $(id)) $(id).value = o[id];
+        });
+      } catch (_) {}
+    }
+    function savePrefs() {
+      const o = {};
+      ["wifiUrl", "wifiTopic", "wifiCmd", "lteUrl", "lteTopic", "lteCmd",
+        "height", "wifiHeight", "lteHeight", "gate", "wifiGate", "lteGate",
+        "thresh", "wifiThresh", "lteThresh", "idleSec", "wifiIdle", "lteIdle"].forEach((id) => {
+        if ($(id)) o[id] = $(id).value.trim();
+      });
+      try { localStorage.setItem(LS_KEY, JSON.stringify(o)); } catch (_) {}
+    }
+    loadPrefs();
+
+    function makeMqtt(cfg) {
+      let client = null;
+      const setCmdEnabled = (on) => {
+        cfg.cmdBtns.forEach((id) => { $(id).disabled = !on; });
+      };
+      if (cfg.prefix === "wifi") window.__wifiSetCmdEnabled = setCmdEnabled;
+      if (cfg.prefix === "lte") window.__lteSetCmdEnabled = setCmdEnabled;
+      const markLive = (on) => {
+        if (cfg.prefix === "wifi") wifiMqttLive = on;
+        if (cfg.prefix === "lte") lteMqttLive = on;
+        refreshChannelGates();
+      };
+      const connect = () => {
+        const url = $(cfg.url).value.trim();
+        const topic = $(cfg.topic).value.trim();
+        const btn = $(cfg.btnConnect);
+        if (!topic) { toast("请填写遥测 topic"); return; }
+        if (!$(cfg.cmd).value.trim()) $(cfg.cmd).value = cmdFromTelem(topic);
+        savePrefs();
+        setBusy(btn, true, "连接中…");
+        setPill(cfg.state, "连接中…", "busy");
+        if (client) client.end(true);
+        client = mqtt.connect(url, {
+          clientId: "board_" + Math.random().toString(16).slice(2, 10),
+          clean: true,
+          reconnectPeriod: 3000,
+          connectTimeout: 8000,
+        });
+        let settled = false;
+        const failTimer = setTimeout(() => {
+          if (settled || (client && client.connected)) return;
+          setBusy(btn, false, null, "连接");
+          setPill(cfg.state, "页面未订阅", "");
+          markLive(false);
+          toast("连接超时，请检查网络");
+          try { client.end(true); } catch (_) {}
+          client = null;
+        }, 10000);
+        client.on("connect", () => {
+          settled = true;
+          clearTimeout(failTimer);
+          setBusy(btn, false, null, "连接");
+          setPill(cfg.state, "页面已订阅", "on");
+          btn.disabled = true;
+          $(cfg.btnDisconnect).disabled = false;
+          markLive(true);
+          client.subscribe(topic, { qos: 0 });
+          $(cfg.raw).textContent = "已订阅 " + topic + "\n命令 → " + $(cfg.cmd).value.trim();
+          toast("页面已订阅，等待板子上报…");
+        });
+        client.on("message", (_t, payload) => {
+          const text = payload.toString();
+          $(cfg.raw).textContent = text;
+          try {
+            const o = JSON.parse(text);
+            applyTelem(cfg.prefix, o);
+            if (cfg.prefix === "wifi" && o.device_id && !$(cfg.topic).dataset.locked) {
+              const want = "device/" + o.device_id + "/telemetry";
+              if ($(cfg.topic).value !== want) {
+                $(cfg.topic).value = want;
+                $(cfg.cmd).value = cmdFromTelem(want);
+                savePrefs();
+              }
+            }
+          } catch (_) {
+            $(cfg.raw).textContent = "非 JSON: " + text;
+          }
+        });
+        client.on("error", (e) => {
+          $(cfg.raw).textContent = "错误: " + e.message;
+          toast("MQTT 错误");
+        });
+        client.on("close", () => {
+          clearTimeout(failTimer);
+          setBusy(btn, false, null, "连接");
+          setPill(cfg.state, "页面未订阅", "");
+          btn.disabled = false;
+          $(cfg.btnDisconnect).disabled = true;
+          markLive(false);
+        });
+      };
+      const disconnect = () => {
+        if (client) client.end(true);
+        client = null;
+        markLive(false);
+        setPill(cfg.state, "页面未订阅", "");
+        toast("已断开本页订阅");
+      };
+      const publishCmd = (obj) => {
+        if (!client || !client.connected) {
+          toast("请先点「连接」订阅本页");
+          return;
+        }
+        if (!channelMatches(cfg.prefix)) {
+          toast(cfg.prefix === "wifi"
+            ? "板子不在 Wi‑Fi 通道，请用 4G MQTT 或 BLE"
+            : "板子不在 4G 通道，请用 Wi‑Fi MQTT 或 BLE");
+          refreshChannelGates();
+          return;
+        }
+        const topic = $(cfg.cmd).value.trim();
+        if (!topic) { toast("请填写命令 topic"); return; }
+        const body = JSON.stringify(obj);
+        client.publish(topic, body, { qos: 0 });
+        $(cfg.raw).textContent = "已发布 " + topic + "\n" + body;
+        if (obj.cmd === "set_net_mode") {
+          syncDeviceNet(obj.mode);
+          if (obj.mode === "wifi" && cfg.prefix === "lte") {
+            toast("已让板子切 Wi‑Fi；请到「Wi‑Fi MQTT」再点连接");
+          } else if (obj.mode === "lte" && cfg.prefix === "wifi") {
+            toast("已让板子切 4G；请到「4G MQTT」再点连接");
+          } else {
+            toast(cmdToast(obj));
+          }
+        } else {
+          toast(cmdToast(obj));
+        }
+      };
+      return { connect, disconnect, publishCmd };
+    }
+
+    const wifiMqtt = makeMqtt({
+      url: "wifiUrl",
+      topic: "wifiTopic",
+      cmd: "wifiCmd",
+      state: "wifiState",
+      btnConnect: "btnWifiMqttConnect",
+      btnDisconnect: "btnWifiMqttDisconnect",
+      raw: "wifiRaw",
+      prefix: "wifi",
+      cmdBtns: ["btnWifiCal", "btnWifiClear", "btnWifiStatus", "btnWifiHeight", "btnWifiGate", "btnWifiThresh", "btnWifiIdle", "btnWifiNet"],
+    });
+    $("btnWifiMqttConnect").onclick = () => wifiMqtt.connect();
+    $("btnWifiMqttDisconnect").onclick = () => wifiMqtt.disconnect();
+    $("btnWifiCal").onclick = () => {
+      if (!confirm("请确认视野内无人，开始空场标定？")) return;
+      wifiMqtt.publishCmd({ cmd: "calibrate" });
+    };
+    $("btnWifiClear").onclick = () => {
+      if (!confirm("确认清零进入/离开计数？")) return;
+      wifiMqtt.publishCmd({ cmd: "clear_daily" });
+    };
+    $("btnWifiStatus").onclick = () => wifiMqtt.publishCmd({ cmd: "get_status" });
+    $("btnWifiHeight").onclick = () => {
+      const h = Number($("wifiHeight").value);
+      if (!(h >= 1.5 && h <= 3.5)) { toast("高度范围 1.5～3.5 m"); return; }
+      mirrorParam("height", h);
+      wifiMqtt.publishCmd({ cmd: "set_install_h", install_h_m: h });
+    };
+    $("btnWifiGate").onclick = () => {
+      const g = Number($("wifiGate").value);
+      if (!(g >= 1 && g <= 7)) { toast("门线范围 1～7"); return; }
+      mirrorParam("gate", g);
+      wifiMqtt.publishCmd({ cmd: "set_gate_y", gate_y: g });
+    };
+    $("btnWifiThresh").onclick = () => {
+      const t = Number($("wifiThresh").value);
+      mirrorParam("thresh", t);
+      wifiMqtt.publishCmd({ cmd: "set_threshold", occ_threshold: t });
+    };
+    $("btnWifiIdle").onclick = () => {
+      const s = Number($("wifiIdle").value);
+      if (!(s >= 3 && s <= 3600)) { toast("待机范围 3～3600 秒"); return; }
+      mirrorParam("idle", s);
+      wifiMqtt.publishCmd({ cmd: "set_idle_sec", idle_sec: s });
+    };
+    $("btnWifiNet").onclick = () => wifiMqtt.publishCmd({
+      cmd: "set_net_mode",
+      mode: $("wifiNetMode").value,
+    });
+
+    const lteMqtt = makeMqtt({
+      url: "lteUrl",
+      topic: "lteTopic",
+      cmd: "lteCmd",
+      state: "lteState",
+      btnConnect: "btnLteMqttConnect",
+      btnDisconnect: "btnLteMqttDisconnect",
+      raw: "lteRaw",
+      prefix: "lte",
+      cmdBtns: ["btnLteCal", "btnLteClear", "btnLteStatus", "btnLteHeight", "btnLteGate", "btnLteThresh", "btnLteIdle", "btnLteNet"],
+    });
+    $("btnLteMqttConnect").onclick = () => lteMqtt.connect();
+    $("btnLteMqttDisconnect").onclick = () => lteMqtt.disconnect();
+    $("btnLteCal").onclick = () => {
+      if (!confirm("请确认视野内无人，开始空场标定？")) return;
+      lteMqtt.publishCmd({ cmd: "calibrate" });
+    };
+    $("btnLteClear").onclick = () => {
+      if (!confirm("确认清零进入/离开计数？")) return;
+      lteMqtt.publishCmd({ cmd: "clear_daily" });
+    };
+    $("btnLteStatus").onclick = () => lteMqtt.publishCmd({ cmd: "get_status" });
+    $("btnLteHeight").onclick = () => {
+      const h = Number($("lteHeight").value);
+      if (!(h >= 1.5 && h <= 3.5)) { toast("高度范围 1.5～3.5 m"); return; }
+      mirrorParam("height", h);
+      lteMqtt.publishCmd({ cmd: "set_install_h", install_h_m: h });
+    };
+    $("btnLteGate").onclick = () => {
+      const g = Number($("lteGate").value);
+      if (!(g >= 1 && g <= 7)) { toast("门线范围 1～7"); return; }
+      mirrorParam("gate", g);
+      lteMqtt.publishCmd({ cmd: "set_gate_y", gate_y: g });
+    };
+    $("btnLteThresh").onclick = () => {
+      const t = Number($("lteThresh").value);
+      mirrorParam("thresh", t);
+      lteMqtt.publishCmd({ cmd: "set_threshold", occ_threshold: t });
+    };
+    $("btnLteIdle").onclick = () => {
+      const s = Number($("lteIdle").value);
+      if (!(s >= 3 && s <= 3600)) { toast("待机范围 3～3600 秒"); return; }
+      mirrorParam("idle", s);
+      lteMqtt.publishCmd({ cmd: "set_idle_sec", idle_sec: s });
+    };
+    $("btnLteNet").onclick = () => lteMqtt.publishCmd({
+      cmd: "set_net_mode",
+      mode: $("lteNetMode").value,
+    });
+
+    /* deep-link: ?tab=wifi | lte | ble */
+    const q = new URLSearchParams(location.search).get("tab");
+    if (q === "wifi" || q === "lte" || q === "ble") {
+      document.querySelector(`.tabs button[data-tab="${q}"]`)?.click();
+    }
+  </script>
+</body>
+</html>

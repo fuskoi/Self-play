@@ -1,0 +1,67 @@
+# ESP-IDF build / config (regenerated locally)
+build/
+**/build/
+sdkconfig
+**/sdkconfig
+sdkconfig.old
+sdkconfig.ci
+dependencies.lock
+**/dependencies.lock
+managed_components/
+**/managed_components/
+
+# Flash / map / image artifacts outside build/
+*.bin
+*.elf
+*.map
+*.hex
+flash_args
+flasher_args.json
+bootloader.bin
+partition-table.bin
+ota_data_initial.bin
+
+# clangd / compile DB (local IDE)
+.clangd
+.cache/
+**/.cache/
+compile_commands.json
+
+# VS Code / Cursor — machine-specific
+.vscode/
+.idea/
+*.code-workspace
+.cursor/
+
+# Python / tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Vendor dumps (ULD lives in components/vl53l5cx)
+docs/VL53L5CX资料/
+
+# Local schematic screenshots / duplicates (keep docs/*.md + official PDFs)
+docs/sch_*.png
+docs/v2_*.png
+docs/ty_gc03_*.png
+docs/初版_v2.pdf
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db
+$RECYCLE.BIN/
+
+# Editor / temp / logs
+*~
+*.swp
+*.swo
+*.tmp
+*.bak
+*.log
+*.orig
+*.rej
